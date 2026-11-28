@@ -1,0 +1,39 @@
+# AGENTS.md
+
+`runnerctl` is a Rust command-line tool (edition 2024, standard library only
+today). Keep changes small, use `cargo` for everything, and avoid adding a
+dependency unless the task requires one.
+
+## Fresh checkout
+
+Install a Rust toolchain with `rustup` (cargo 1.100+), then run `cargo build`.
+There are no env files to copy and no services to start. Run the CLI with
+`cargo run -- <args>` from the repo root.
+
+## Validation
+
+Run the same checks the factory's gate runs, from the repo root:
+
+```bash
+cargo fmt --all -- --check
+cargo check --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked
+```
+
+`factory/checks.sh` runs all of them. Keep checks non-interactive and never
+rewrite files in a check: no `cargo fmt` without `--check`, no snapshot
+updates.
+
+## Software factory
+
+`/factory run` builds every open GitHub issue labeled `factory` through
+intake → spec → build → gate → review → approve, one PR per issue. State is in
+`factory/jobs/` (gitignored); `factory/bin/job` is its only writer. Checks:
+`factory/checks.sh`. Dashboard: `cd factory && python3 -m http.server`, then
+open http://localhost:8000/dashboard.html.
+
+Each job works in its own git worktree, a full checkout of the repo at
+`.worktrees/<job-id>` (gitignored). A tool run from the repo root that doesn't
+read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.

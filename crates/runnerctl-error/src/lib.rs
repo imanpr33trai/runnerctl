@@ -11,8 +11,9 @@ pub enum Error {
     /// An I/O failure.
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
-    /// A CLI usage error.
-    #[error("cli error: {0}")]
+    /// A CLI usage error. Displays only its message so users never see the
+    /// internal variant name.
+    #[error("{0}")]
     Cli(String),
     /// A configuration I/O error.
     #[error("config i/o error: {0}")]

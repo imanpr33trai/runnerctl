@@ -45,16 +45,10 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, OnceLock};
-
-    /// Serializes tests that mutate the process environment.
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
+    use crate::test_support::env_lock;
 
     fn set_home(dir: &std::path::Path) {
-        // SAFETY: the env_lock mutex serializes all tests that touch these vars.
+        // SAFETY: the shared env_lock mutex serializes all tests that touch these vars.
         unsafe { std::env::set_var("HOME", dir) };
         unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.join("xdg")) };
     }

@@ -10,8 +10,23 @@ pub use runnerctl_domain;
 #[derive(Debug, Parser)]
 #[command(name = "runnerctl", version, about, long_about = None)]
 pub struct Cli {
+    /// Suppress informational logging on stderr (log level `error`).
+    #[arg(long, short = 'q', global = true)]
+    quiet: bool,
     #[command(subcommand)]
     command: Command,
+}
+
+impl Cli {
+    /// Whether `--quiet` was passed.
+    pub fn quiet(&self) -> bool {
+        self.quiet
+    }
+}
+
+/// Parses the process arguments.
+pub fn parse() -> Cli {
+    Cli::parse()
 }
 
 #[derive(Debug, Subcommand)]
@@ -107,7 +122,11 @@ enum FleetCommand {
 
 /// Parse process arguments and run the requested subcommand.
 pub fn run() -> Result<()> {
-    let cli = Cli::parse();
+    run_cli(parse())
+}
+
+/// Runs an already-parsed CLI.
+pub fn run_cli(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Version => {
             println!("runnerctl {}", env!("CARGO_PKG_VERSION"));
@@ -183,17 +202,43 @@ fn run_fleet(command: FleetCommand) -> Result<()> {
     match command {
         FleetCommand::List => {
             let registry = FleetRegistry::load()?;
-            println!("ID | LABEL | STATE | PROFILE | REPO | WORKFLOW");
-            for runner in registry.list() {
-                println!(
-                    "{} | {} | {} | {} | {} | {}",
-                    runner.id,
-                    runner.label,
-                    runner.state,
-                    runner.profile,
-                    format_opt_id(runner.repository_id),
-                    format_opt_id(runner.workflow_id),
-                );
+            let runners = registry.list();
+            if runners.is_empty() {
+                println!("No runners registered.");
+                return Ok(());
+            }
+            let header = ["ID", "LABEL", "STATE", "PROFILE", "REPO", "WORKFLOW"];
+            let rows: Vec<[String; 6]> = runners
+                .iter()
+                .map(|runner| {
+                    [
+                        runner.id.to_string(),
+                        runner.label.clone(),
+                        runner.state.to_string(),
+                        runner.profile.clone(),
+                        format_opt_id(runner.repository_id),
+                        format_opt_id(runner.workflow_id),
+                    ]
+                })
+                .collect();
+            let mut widths = header.map(str::len);
+            for row in &rows {
+                for (i, cell) in row.iter().enumerate() {
+                    widths[i] = widths[i].max(cell.len());
+                }
+            }
+            let print_row = |cells: &[String; 6]| {
+                let line = cells
+                    .iter()
+                    .enumerate()
+                    .map(|(i, cell)| format!("{cell:<w$}", w = widths[i]))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                println!("{line}");
+            };
+            print_row(&header.map(str::to_string));
+            for row in &rows {
+                print_row(row);
             }
             Ok(())
         }
@@ -357,5 +402,19 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn parses_global_quiet_flag_in_any_position() {
+        for args in [
+            vec!["runnerctl", "--quiet", "fleet", "list"],
+            vec!["runnerctl", "-q", "fleet", "list"],
+            vec!["runnerctl", "fleet", "list", "--quiet"],
+        ] {
+            let cli = Cli::try_parse_from(args).unwrap();
+            assert!(cli.quiet());
+        }
+        let cli = Cli::try_parse_from(["runnerctl", "fleet", "list"]).unwrap();
+        assert!(!cli.quiet());
     }
 }

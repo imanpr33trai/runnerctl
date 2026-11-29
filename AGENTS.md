@@ -6,9 +6,9 @@
 
 The repo is a Cargo workspace (`members = ["crates/*"]`, resolver 2):
 
-- `crates/runnerctl/` — the `runnerctl` binary; `main()` initializes the JSON `tracing` subscriber (controlled by `RUST_LOG`) and delegates to `runnerctl_cli::run()`.
+- `crates/runnerctl/` — the `runnerctl` binary; `main()` parses the CLI, initializes the JSON `tracing` subscriber (controlled by `RUST_LOG`; the global `--quiet`/`-q` flag forces level `error`) and delegates to `runnerctl_cli`.
 - `crates/runnerctl-cli/` — `clap` command parsing and the `run()` entry point.
-- `crates/runnerctl-domain/` — core domain types (`Runner`, `Job`, `Repository`).
+- `crates/runnerctl-domain/` — core domain types (`Runner`, `Job`, `Repository`) plus the file-backed fleet registry: `FleetRegistry` in `src/registry.rs`, persisted at `~/.config/runnerctl/fleet.toml`, loaded on startup and saved on every mutation (same pattern as `Config`).
 - `crates/runnerctl-error/` — `Error` enum, `Result` alias, `Context` trait.
 
 Shared dependency versions live in `[workspace.dependencies]` at the root.

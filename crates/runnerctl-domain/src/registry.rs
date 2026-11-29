@@ -81,32 +81,29 @@ impl FleetRegistry {
         &self.runners
     }
 
-    /// Removes a runner by ID, persisting the registry if anything changed.
-    /// Returns whether a runner was removed.
-    pub fn remove(&mut self, id: Id<Runner>) -> Result<bool> {
+    /// Removes a runner by ID and returns whether one was removed.
+    ///
+    /// Save-error policy: after a removal the registry is saved best-effort —
+    /// a persistence failure is logged with `tracing::error!` and does not
+    /// change the return value, because the in-memory removal already happened.
+    pub fn remove(&mut self, id: Id<Runner>) -> bool {
         let before = self.runners.len();
         self.runners.retain(|r| r.id != id);
         let removed = self.runners.len() != before;
-        if removed {
-            self.save()?;
+        if removed && let Err(err) = self.save() {
+            tracing::error!("failed to persist fleet registry after remove: {err}");
         }
-        Ok(removed)
+        removed
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, OnceLock};
-
-    /// Serializes tests that mutate the process environment.
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
+    use crate::test_support::env_lock;
 
     fn set_home(dir: &std::path::Path) {
-        // SAFETY: the env_lock mutex serializes all tests that touch these vars.
+        // SAFETY: the shared env_lock mutex serializes all tests that touch these vars.
         unsafe { std::env::set_var("HOME", dir) };
         unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.join("xdg")) };
     }
@@ -199,8 +196,8 @@ mod tests {
         let runner = registry
             .create_runner("gone".to_string(), "linux".to_string(), None, None)
             .unwrap();
-        assert!(registry.remove(runner.id).unwrap());
-        assert!(!registry.remove(runner.id).unwrap());
+        assert!(registry.remove(runner.id));
+        assert!(!registry.remove(runner.id));
         assert!(registry.get(runner.id).is_none());
         assert!(FleetRegistry::load().unwrap().list().is_empty());
 

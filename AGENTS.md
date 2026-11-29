@@ -1,8 +1,10 @@
 # AGENTS.md
 
-`runnerctl` is a Rust command-line tool (edition 2024, standard library only
-today). Keep changes small, use `cargo` for everything, and avoid adding a
-dependency unless the task requires one.
+`runnerctl` is a Rust command-line tool (edition 2024). It started
+standard-library-only; the domain and configuration slice added the `toml`,
+`serde`, `ulid`, `thiserror` and `dirs` dependencies. Keep changes small,
+use `cargo` for everything, and avoid adding a dependency unless the task
+requires one.
 
 ## Fresh checkout
 

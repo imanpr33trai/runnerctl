@@ -1,0 +1,13 @@
+[package]
+name = "runnerctl-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clap.workspace = true
+runnerctl-domain.workspace = true
+runnerctl-error.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

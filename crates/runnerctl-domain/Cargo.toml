@@ -1,0 +1,10 @@
+[package]
+name = "runnerctl-domain"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

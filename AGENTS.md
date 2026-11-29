@@ -1,8 +1,21 @@
 # AGENTS.md
 
-`runnerctl` is a Rust command-line tool (edition 2024, standard library only
-today). Keep changes small, use `cargo` for everything, and avoid adding a
-dependency unless the task requires one.
+`runnerctl` is a Rust command-line tool (edition 2024). Keep changes small,
+use `cargo` for everything, and avoid adding a dependency unless the task
+requires one.
+
+## Workspace layout
+
+The repo is a Cargo workspace (`members = ["crates/*"]`, resolver 2):
+
+- `crates/runnerctl/` — the `runnerctl` binary; `main()` initializes the
+  JSON `tracing` subscriber (controlled by `RUST_LOG`) and delegates to
+  `runnerctl_cli::run()`.
+- `crates/runnerctl-cli/` — `clap` command parsing and the `run()` entry point.
+- `crates/runnerctl-domain/` — core domain types (`Runner`, `Job`, `Repository`).
+- `crates/runnerctl-error/` — `Error` enum, `Result` alias, `Context` trait.
+
+Shared dependency versions live in `[workspace.dependencies]` at the root.
 
 ## Fresh checkout
 

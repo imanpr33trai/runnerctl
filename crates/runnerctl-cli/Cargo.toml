@@ -7,6 +7,7 @@ edition.workspace = true
 clap.workspace = true
 runnerctl-domain.workspace = true
 runnerctl-error.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 
 [lints]

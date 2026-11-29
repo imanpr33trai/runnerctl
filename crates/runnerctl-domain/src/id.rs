@@ -10,6 +10,8 @@ use std::marker::PhantomData;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ulid::Ulid;
 
+use runnerctl_error::{Error, Result};
+
 /// A typed identifier: a ULID tagged with the domain type `T`.
 ///
 /// The phantom type parameter keeps identifiers of different domain types
@@ -56,6 +58,17 @@ impl<T> Id<T> {
     /// Returns the all-zero identifier, useful as a sentinel in tests.
     pub fn nil() -> Self {
         Id(Ulid::nil(), PhantomData)
+    }
+
+    /// Deserializes an `Id<T>` from a ULID string.
+    ///
+    /// This is useful when parsing external JSON formats that don't use
+    /// serde's deserializer (e.g., when manually parsing a field from a
+    /// `serde_json::Value`).
+    pub fn deserialize_from_string(s: &str) -> Result<Self> {
+        Ulid::from_string(s)
+            .map(|u| Id(u, PhantomData))
+            .map_err(|e| Error::ConfigParse(serde::de::Error::custom(e.to_string())))
     }
 }
 
@@ -136,6 +149,18 @@ mod tests {
         }
 
         let result: Result<Wrapper, _> = toml::from_str("id = \"not-a-ulid\"");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn deserialize_from_string_valid() {
+        let id = Id::<Tag>::deserialize_from_string("01ARZ3NDEKTSV4RRFFQ69G5FAV").unwrap();
+        assert_eq!(id.to_string(), "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    }
+
+    #[test]
+    fn deserialize_from_string_invalid() {
+        let result = Id::<Tag>::deserialize_from_string("not-a-ulid");
         assert!(result.is_err());
     }
 }

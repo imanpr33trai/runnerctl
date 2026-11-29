@@ -31,7 +31,12 @@ Landed module layout under `src/`:
   `Step`) with typed IDs and serde derives.
 - `src/config.rs` — TOML configuration at `~/.config/runnerctl/config.toml`
   with `Config::load()` (missing file yields an empty config) and
-  `Config::save()`.
+  `Config::save()`; holds the optional `github_token`.
+- `src/github.rs` — async GitHub REST API client (`GitHubClient`) built on
+  `reqwest` (rustls TLS) and `tokio`: `get_user()` validates a token via
+  `GET /user`, `list_repos()` fetches `GET /user/repos`. The API base URL is
+  the `https://api.github.com` constant; a 401 maps to a clean
+  "invalid GitHub token" CLI error.
 - `src/error.rs` — the single crate error type (`Error`, `Result`) used by all
   modules.
 

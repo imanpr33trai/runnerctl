@@ -22,6 +22,42 @@ pub struct Repository {
     pub url: String,
 }
 
+/// A GitHub repository as returned by the `GET /user/repos` API.
+///
+/// Unlike [`Repository`] this is a plain API response type: it carries no
+/// typed ID because the GitHub payload has none we track.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryListItem {
+    /// Owner login, deserialized from GitHub's nested `owner.login` object.
+    #[serde(deserialize_with = "deserialize_owner_login")]
+    pub owner: String,
+    pub name: String,
+    pub visibility: String,
+    /// Repository HTML URL (GitHub's `html_url` field).
+    #[serde(rename = "html_url")]
+    pub url: String,
+}
+
+impl RepositoryListItem {
+    /// The `owner/name` full name of the repository.
+    pub fn full_name(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+}
+
+/// Deserializes the `owner` field of a GitHub repo payload, which is an
+/// object, into just its `login` string.
+fn deserialize_owner_login<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    struct Owner {
+        login: String,
+    }
+    Ok(Owner::deserialize(deserializer)?.login)
+}
+
 /// A workflow definition file inside a repository.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Workflow {
@@ -84,6 +120,33 @@ mod tests {
         assert_eq!(repo.owner, back.owner);
         assert_eq!(repo.name, back.name);
         assert_eq!(repo.url, back.url);
+    }
+
+    #[test]
+    fn repository_list_item_full_name() {
+        let item = RepositoryListItem {
+            owner: "octocat".to_string(),
+            name: "hello-world".to_string(),
+            visibility: "public".to_string(),
+            url: "https://github.com/octocat/hello-world".to_string(),
+        };
+        assert_eq!(item.full_name(), "octocat/hello-world");
+    }
+
+    #[test]
+    fn repository_list_item_deserializes_github_payload() {
+        let payload = r#"{
+            "name": "hello-world",
+            "owner": { "login": "octocat", "id": 1 },
+            "visibility": "public",
+            "html_url": "https://github.com/octocat/hello-world"
+        }"#;
+        let item: RepositoryListItem = serde_json::from_str(payload).unwrap();
+        assert_eq!(item.owner, "octocat");
+        assert_eq!(item.name, "hello-world");
+        assert_eq!(item.visibility, "public");
+        assert_eq!(item.url, "https://github.com/octocat/hello-world");
+        assert_eq!(item.full_name(), "octocat/hello-world");
     }
 
     #[test]

@@ -9,7 +9,12 @@ toml = { workspace = true }
 ulid = { workspace = true }
 thiserror = { workspace = true }
 dirs = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }
 runnerctl-error = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

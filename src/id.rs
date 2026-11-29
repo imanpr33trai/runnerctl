@@ -11,6 +11,17 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ulid::Ulid;
 
 /// A typed identifier: a ULID tagged with the domain type `T`.
+///
+/// The phantom type parameter keeps identifiers of different domain types
+/// apart at compile time — a repository ID cannot be used where a workflow
+/// ID is expected:
+///
+/// ```compile_fail
+/// use runnerctl::{Id, Repository, Workflow};
+///
+/// let repo_id: Id<Repository> = Id::new();
+/// let workflow_id: Id<Workflow> = repo_id; // ERROR: mismatched types
+/// ```
 pub struct Id<T>(Ulid, PhantomData<T>);
 
 // Manual impls so the traits hold for every `T`, not just `T: Trait`.

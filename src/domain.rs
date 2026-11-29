@@ -99,18 +99,32 @@ mod tests {
 
     #[test]
     fn step_round_trip_with_run_and_with_uses() {
-        let step = Step {
+        let uses_step = Step {
             id: Id::new(),
             job_id: Id::new(),
             name: "checkout".to_string(),
             run: None,
             uses: Some("actions/checkout@v4".to_string()),
         };
-        let text = toml::to_string(&step).unwrap();
+        let text = toml::to_string(&uses_step).unwrap();
         let back: Step = toml::from_str(&text).unwrap();
-        assert_eq!(step.id, back.id);
-        assert_eq!(step.job_id, back.job_id);
+        assert_eq!(uses_step.id, back.id);
+        assert_eq!(uses_step.job_id, back.job_id);
         assert_eq!(back.run, None);
         assert_eq!(back.uses.as_deref(), Some("actions/checkout@v4"));
+
+        let run_step = Step {
+            id: Id::new(),
+            job_id: Id::new(),
+            name: "test".to_string(),
+            run: Some("cargo test --locked".to_string()),
+            uses: None,
+        };
+        let text = toml::to_string(&run_step).unwrap();
+        let back: Step = toml::from_str(&text).unwrap();
+        assert_eq!(run_step.id, back.id);
+        assert_eq!(run_step.job_id, back.job_id);
+        assert_eq!(back.run.as_deref(), Some("cargo test --locked"));
+        assert_eq!(back.uses, None);
     }
 }

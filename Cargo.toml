@@ -1,6 +1,20 @@
-[package]
-name = "runnerctl"
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 
-[dependencies]
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+runnerctl-cli = { path = "crates/runnerctl-cli" }
+runnerctl-domain = { path = "crates/runnerctl-domain" }
+runnerctl-error = { path = "crates/runnerctl-error" }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

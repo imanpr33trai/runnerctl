@@ -1,3 +1,6 @@
 /target
 /factory/jobs/
 /.worktrees/
+# Library crates share the workspace-root Cargo.lock (CI builds with
+# `--locked`), so only stray per-crate lock files are ignored.
+crates/*/Cargo.lock

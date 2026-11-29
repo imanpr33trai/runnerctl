@@ -17,7 +17,7 @@ use ulid::Ulid;
 /// ID is expected:
 ///
 /// ```compile_fail
-/// use runnerctl::{Id, Repository, Workflow};
+/// use runnerctl_domain::{Id, Repository, Workflow};
 ///
 /// let repo_id: Id<Repository> = Id::new();
 /// let workflow_id: Id<Workflow> = repo_id; // ERROR: mismatched types

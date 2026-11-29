@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
+use runnerctl_error::{Error, Result};
 
 /// The runnerctl configuration.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

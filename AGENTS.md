@@ -1,10 +1,17 @@
 # AGENTS.md
 
-`runnerctl` is a Rust command-line tool (edition 2024). It started
-standard-library-only; the domain and configuration slice added the `toml`,
-`serde`, `ulid`, `thiserror` and `dirs` dependencies. Keep changes small,
-use `cargo` for everything, and avoid adding a dependency unless the task
-requires one.
+`runnerctl` is a Rust command-line tool (edition 2024). It started standard-library-only; the domain and configuration slice added the `toml`, `serde`, `ulid`, `thiserror` and `dirs` dependencies. The workspace foundation added `clap`, `tracing`, and `tracing-subscriber`. Keep changes small, use `cargo` for everything, and avoid adding a dependency unless the task requires one.
+
+## Workspace layout
+
+The repo is a Cargo workspace (`members = ["crates/*"]`, resolver 2):
+
+- `crates/runnerctl/` — the `runnerctl` binary; `main()` initializes the JSON `tracing` subscriber (controlled by `RUST_LOG`) and delegates to `runnerctl_cli::run()`.
+- `crates/runnerctl-cli/` — `clap` command parsing and the `run()` entry point.
+- `crates/runnerctl-domain/` — core domain types (`Runner`, `Job`, `Repository`).
+- `crates/runnerctl-error/` — `Error` enum, `Result` alias, `Context` trait.
+
+Shared dependency versions live in `[workspace.dependencies]` at the root.
 
 ## Fresh checkout
 
@@ -24,26 +31,14 @@ cargo test --locked
 cargo build --locked
 ```
 
-`factory/checks.sh` runs all of them. Keep checks non-interactive and never
-rewrite files in a check: no `cargo fmt` without `--check`, no snapshot
-updates.
+`factory/checks.sh` runs all of them. Keep checks non-interactive and never rewrite files in a check: no `cargo fmt` without `--check`, no snapshot updates.
 
 ## Software factory
 
-`/factory run` builds every open GitHub issue labeled `factory` through
-intake → spec → build → gate → review → approve, one PR per issue. State is in
-`factory/jobs/` (gitignored); `factory/bin/job` is its only writer. Checks:
-`factory/checks.sh`. Dashboard: `cd factory && python3 -m http.server`, then
-open http://localhost:8000/dashboard.html.
+`/factory run` builds every open GitHub issue labeled `factory` through intake → spec → build → gate → review → approve, one PR per issue. State is in `factory/jobs/` (gitignored); `factory/bin/job` is its only writer. Checks: `factory/checks.sh`. Dashboard: `cd factory && python3 -m http.server`, then open http://localhost:8000/dashboard.html.
 
-Each job works in its own git worktree, a full checkout of the repo at
-`.worktrees/<job-id>` (gitignored). A tool run from the repo root that doesn't
-read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
+Each job works in its own git worktree, a full checkout of the repo at `.worktrees/<job-id>` (gitignored). A tool run from the repo root that doesn't read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
 
 ## Documentation
 
-Project discovery, requirements, architecture and tracking docs live in the
-`docs/` tree and the repo root: `docs/PROJECT_DISCOVERY.md`,
-`docs/REQUIREMENTS.md`, `docs/architecture/ARCHITECTURE.md`,
-`docs/decisions/DECISIONS.md`, `IMPLEMENTATION_PLAN.md`,
-`IMPLEMENTATION_PROGRESS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`.
+Project discovery, requirements, architecture and tracking docs live in the `docs/` tree and the repo root: `docs/PROJECT_DISCOVERY.md`, `docs/REQUIREMENTS.md`, `docs/architecture/ARCHITECTURE.md`, `docs/decisions/DECISIONS.md`, `IMPLEMENTATION_PLAN.md`, `IMPLEMENTATION_PROGRESS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`.

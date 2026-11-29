@@ -4,6 +4,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::Id;
 
+/// A self-hosted runner registered with the factory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Runner {
+    /// Unique identifier of the runner.
+    pub id: Id<Runner>,
+    /// Human-readable label shown in dashboards.
+    pub label: String,
+}
+
 /// A GitHub repository that workflows belong to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Repository {
@@ -34,7 +43,7 @@ pub struct Job {
 /// A step inside a job, running a command (`run`) or an action (`uses`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Step {
-    pub id: Id<Job>,
+    pub id: Id<Step>,
     pub job_id: Id<Job>,
     pub name: String,
     pub run: Option<String>,
@@ -52,6 +61,18 @@ mod tests {
             name: "hello-world".to_string(),
             url: "https://github.com/octocat/hello-world".to_string(),
         }
+    }
+
+    #[test]
+    fn runner_round_trip() {
+        let r = Runner {
+            id: Id::new(),
+            label: "test-runner".to_string(),
+        };
+        let text = toml::to_string(&r).unwrap();
+        let back: Runner = toml::from_str(&text).unwrap();
+        assert_eq!(r.id, back.id);
+        assert_eq!(r.label, back.label);
     }
 
     #[test]

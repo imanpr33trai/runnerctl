@@ -1,8 +1,87 @@
 //! Core domain models.
 
-use serde::{Deserialize, Serialize};
+use std::fmt;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use runnerctl_error::{Error, Result};
 
 use crate::id::Id;
+
+/// Lifecycle state of a runner.
+///
+/// The allowed transitions are:
+/// `Requested` → `Provisioning` → `Ready`/`Failed`, `Ready` → `Running`/`Idle`,
+/// `Running` → `Idle`/`Stopping`, `Idle` → `Running`/`Stopping`,
+/// `Stopping` → `Terminated`/`Failed`. `Terminated` and `Failed` are terminal.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RunnerState {
+    /// Creation was requested but provisioning has not started.
+    #[default]
+    Requested,
+    /// The runner is being provisioned.
+    Provisioning,
+    /// Provisioned and ready to accept work.
+    Ready,
+    /// Currently executing a job.
+    Running,
+    /// Provisioned and waiting for work.
+    Idle,
+    /// Shutting down.
+    Stopping,
+    /// Shut down permanently (terminal).
+    Terminated,
+    /// Provisioning or execution failed (terminal).
+    Failed,
+}
+
+impl Serialize for RunnerState {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&self.to_string().to_lowercase())
+    }
+}
+
+impl<'de> Deserialize<'de> for RunnerState {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        match s.to_lowercase().as_str() {
+            "requested" => Ok(RunnerState::Requested),
+            "provisioning" => Ok(RunnerState::Provisioning),
+            "ready" => Ok(RunnerState::Ready),
+            "running" => Ok(RunnerState::Running),
+            "idle" => Ok(RunnerState::Idle),
+            "stopping" => Ok(RunnerState::Stopping),
+            "terminated" => Ok(RunnerState::Terminated),
+            "failed" => Ok(RunnerState::Failed),
+            _ => Err(serde::de::Error::custom(format!(
+                "invalid RunnerState: {}",
+                s
+            ))),
+        }
+    }
+}
+
+impl fmt::Display for RunnerState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            RunnerState::Requested => "Requested",
+            RunnerState::Provisioning => "Provisioning",
+            RunnerState::Ready => "Ready",
+            RunnerState::Running => "Running",
+            RunnerState::Idle => "Idle",
+            RunnerState::Stopping => "Stopping",
+            RunnerState::Terminated => "Terminated",
+            RunnerState::Failed => "Failed",
+        };
+        f.write_str(name)
+    }
+}
 
 /// A self-hosted runner registered with the factory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -11,6 +90,49 @@ pub struct Runner {
     pub id: Id<Runner>,
     /// Human-readable label shown in dashboards.
     pub label: String,
+    /// Current lifecycle state.
+    #[serde(default)]
+    pub state: RunnerState,
+    /// The runner profile (e.g. `linux`, `macos`).
+    pub profile: String,
+    /// Optional repository the runner is associated with.
+    pub repository_id: Option<Id<Repository>>,
+    /// Optional workflow the runner is associated with.
+    pub workflow_id: Option<Id<Workflow>>,
+}
+
+impl Runner {
+    /// Transitions the runner to `new`, validating the transition against the
+    /// lifecycle state machine.
+    pub fn transition_to(&mut self, new: RunnerState) -> Result<()> {
+        let allowed: &[RunnerState] = match self.state {
+            RunnerState::Requested => &[RunnerState::Provisioning],
+            RunnerState::Provisioning => &[RunnerState::Ready, RunnerState::Failed],
+            RunnerState::Ready => &[RunnerState::Running, RunnerState::Idle],
+            RunnerState::Running => &[RunnerState::Idle, RunnerState::Stopping],
+            RunnerState::Idle => &[RunnerState::Running, RunnerState::Stopping],
+            RunnerState::Stopping => &[RunnerState::Terminated, RunnerState::Failed],
+            RunnerState::Terminated | RunnerState::Failed => &[],
+        };
+        if allowed.contains(&new) {
+            self.state = new;
+            Ok(())
+        } else {
+            let allowed = if allowed.is_empty() {
+                "none (terminal state)".to_string()
+            } else {
+                allowed
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            Err(Error::Cli(format!(
+                "invalid state transition: {} -> {} (allowed: {})",
+                self.state, new, allowed
+            )))
+        }
+    }
 }
 
 /// A GitHub repository that workflows belong to.
@@ -99,16 +221,90 @@ mod tests {
         }
     }
 
-    #[test]
-    fn runner_round_trip() {
-        let r = Runner {
+    fn sample_runner() -> Runner {
+        Runner {
             id: Id::new(),
             label: "test-runner".to_string(),
-        };
+            state: RunnerState::Requested,
+            profile: "linux".to_string(),
+            repository_id: Some(sample_repository().id),
+            workflow_id: None,
+        }
+    }
+
+    #[test]
+    fn runner_state_default_is_requested() {
+        assert_eq!(RunnerState::default(), RunnerState::Requested);
+    }
+
+    #[test]
+    fn runner_state_serialization_round_trip() {
+        for state in [
+            RunnerState::Requested,
+            RunnerState::Provisioning,
+            RunnerState::Ready,
+            RunnerState::Running,
+            RunnerState::Idle,
+            RunnerState::Stopping,
+            RunnerState::Terminated,
+            RunnerState::Failed,
+        ] {
+            // Wrap in a struct for proper TOML serialization
+            #[derive(Serialize, Deserialize)]
+            struct Wrapper {
+                state: RunnerState,
+            }
+            let wrapper = Wrapper {
+                state: state.clone(),
+            };
+            let text = toml::to_string(&wrapper).unwrap();
+            let back: Wrapper = toml::from_str(&text).unwrap();
+            assert_eq!(state, back.state);
+        }
+    }
+
+    #[test]
+    fn runner_round_trip() {
+        let r = sample_runner();
         let text = toml::to_string(&r).unwrap();
         let back: Runner = toml::from_str(&text).unwrap();
-        assert_eq!(r.id, back.id);
-        assert_eq!(r.label, back.label);
+        assert_eq!(r, back);
+    }
+
+    #[test]
+    fn transition_to_allows_valid_transitions() {
+        let mut r = sample_runner();
+        r.transition_to(RunnerState::Provisioning).unwrap();
+        assert_eq!(r.state, RunnerState::Provisioning);
+        r.transition_to(RunnerState::Ready).unwrap();
+        r.transition_to(RunnerState::Running).unwrap();
+        r.transition_to(RunnerState::Idle).unwrap();
+        r.transition_to(RunnerState::Stopping).unwrap();
+        r.transition_to(RunnerState::Terminated).unwrap();
+        assert_eq!(r.state, RunnerState::Terminated);
+    }
+
+    #[test]
+    fn transition_to_rejects_invalid_transitions() {
+        let mut r = sample_runner();
+        let err = r.transition_to(RunnerState::Running).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("invalid state transition: Requested -> Running (allowed: Provisioning)")
+        );
+        assert_eq!(r.state, RunnerState::Requested);
+
+        r.transition_to(RunnerState::Provisioning).unwrap();
+        assert!(r.transition_to(RunnerState::Running).is_err());
+
+        let mut failed = sample_runner();
+        failed.transition_to(RunnerState::Provisioning).unwrap();
+        failed.transition_to(RunnerState::Failed).unwrap();
+        assert!(failed.transition_to(RunnerState::Ready).is_err());
+
+        let mut terminated = sample_runner();
+        terminated.state = RunnerState::Terminated;
+        assert!(terminated.transition_to(RunnerState::Requested).is_err());
     }
 
     #[test]

@@ -925,6 +925,7 @@ dependencies = [
  "runnerctl-domain",
  "runnerctl-error",
  "tokio",
+ "toml",
  "tracing",
 ]
 

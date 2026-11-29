@@ -23,6 +23,15 @@ pub enum Error {
     /// A configuration write error.
     #[error("config write error: {0}")]
     ConfigWrite(toml::ser::Error),
+    /// A fleet registry I/O error.
+    #[error("registry i/o error: {0}")]
+    RegistryIo(std::io::Error),
+    /// A fleet registry parse error.
+    #[error("registry parse error: {0}")]
+    RegistryParse(toml::de::Error),
+    /// A fleet registry write error.
+    #[error("registry write error: {0}")]
+    RegistryWrite(toml::ser::Error),
     /// Config directory not available.
     #[error("config directory not available")]
     Dirs,

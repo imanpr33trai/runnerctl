@@ -37,3 +37,11 @@ open http://localhost:8000/dashboard.html.
 Each job works in its own git worktree, a full checkout of the repo at
 `.worktrees/<job-id>` (gitignored). A tool run from the repo root that doesn't
 read `.gitignore` sees those copies too; exclude `.worktrees/` in its config.
+
+## Documentation
+
+Project discovery, requirements, architecture and tracking docs live in the
+`docs/` tree and the repo root: `docs/PROJECT_DISCOVERY.md`,
+`docs/REQUIREMENTS.md`, `docs/architecture/ARCHITECTURE.md`,
+`docs/decisions/DECISIONS.md`, `IMPLEMENTATION_PLAN.md`,
+`IMPLEMENTATION_PROGRESS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`.

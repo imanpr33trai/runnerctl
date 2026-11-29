@@ -1,0 +1,10 @@
+# Architectural Decisions
+
+Numbered decisions for `runnerctl`, each with its rationale.
+
+1. Standard library only, no dependencies. Rationale: `AGENTS.md` mandates avoiding any dependency unless a task requires one, and the skeleton has an empty `[dependencies]`; stdlib-only keeps the build hermetic and the gate fast.
+2. Edition 2024. Rationale: the crate manifest already declares edition 2024, so the decision is to keep it; it gives modern language semantics with no cost.
+3. Cargo-only build and validation through `factory/checks.sh`. Why: every build, format, lint, test and release step goes through `cargo`, and the factory gate runs exactly the `checks.sh` commands, so there is a single source of truth for "does it pass".
+4. Single binary crate with modules under `src/`. Because the deliverable is one CLI binary: `src/main.rs` stays a thin entry point and logic lives in sibling modules (`cli`, `error`, `commands/`), which keeps `main` testable and small.
+5. Docs-first Phase 0 before any code. Rationale: the repo has no requirements, specs or architecture yet, so discovery and architecture documentation must exist before feature work; this issue's gate is the approved architecture plus a complete plan.
+6. No CI workflow in this phase. Because creating `.github/workflows` YAML is out of scope for Phase 0, and the absence of CI is recorded in `KNOWN_ISSUES.md` as a known gap instead of being silently fixed.

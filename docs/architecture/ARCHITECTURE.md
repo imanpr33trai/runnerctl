@@ -1,47 +1,63 @@
 # Architecture
 
-Proposed architecture for `runnerctl`, consistent with the current skeleton
-and the conventions in `AGENTS.md`.
+Architecture for `runnerctl`, consistent with the landed domain and
+configuration slice and the conventions in `AGENTS.md`.
 
 ## Constraints
 
-- Standard library only: no external dependencies, and no dependency is added
-  unless a future task requires one (`AGENTS.md`).
-- Edition 2024, single binary crate named `runnerctl`.
+- Edition 2024. The crate started standard-library-only; the domain and
+  configuration slice added the `toml`, `serde`, `ulid`, `thiserror` and
+  `dirs` dependencies because the task required them. No further dependency
+  is added unless a task requires one (`AGENTS.md`).
+- One library target (`src/lib.rs`) plus a thin binary (`src/main.rs`) in the
+  `runnerctl` package.
 - All building, formatting, linting and testing goes through `cargo`, and all
   validation goes through the `factory/checks.sh` commands.
 
 ## Layout
 
-`src/main.rs` stays a thin entry point: it parses the process arguments and
-delegates to modules under `src/`, keeping `main` itself free of logic.
+`src/main.rs` stays a thin entry point: it returns `runnerctl::Result<()>`,
+loads the configuration with `?`, and keeps `main` itself free of logic.
 
-Proposed module layout under `src/` (to be introduced when code lands, not in
-Phase 0):
+Landed module layout under `src/`:
 
-- `src/main.rs` — entry point; calls into the CLI module and exits with a
-  status code.
-- `src/cli.rs` — command-line argument parsing (stdlib `std::env::args`).
-- `src/error.rs` — a single crate error type used by all modules.
-- `src/commands/` — subcommand dispatch, one module per subcommand, each
-  returning `Result<(), Error>`.
+- `src/main.rs` — entry point; loads the config and returns
+  `runnerctl::Result<()>`, so failures print to stderr and exit non-zero.
+- `src/lib.rs` — library root exposing the public modules and re-exporting the
+  key types.
+- `src/id.rs` — typed ULID identifiers `Id<T>`; the phantom type parameter
+  keeps IDs of different domain types apart at compile time.
+- `src/domain.rs` — core domain models (`Repository`, `Workflow`, `Job`,
+  `Step`) with typed IDs and serde derives.
+- `src/config.rs` — TOML configuration at `~/.config/runnerctl/config.toml`
+  with `Config::load()` (missing file yields an empty config) and
+  `Config::save()`.
+- `src/error.rs` — the single crate error type (`Error`, `Result`) used by all
+  modules.
+
+Planned but not yet landed: `src/cli.rs` for command-line argument parsing
+(stdlib `std::env::args`) and `src/commands/` for subcommand dispatch, one
+module per subcommand, each returning `Result<(), Error>`.
 
 ## Error handling
 
-A crate-local error type in `src/error.rs` implementing `std::error::Error`;
-`main` maps it to a message on stderr and a non-zero exit code. No panics on
+A crate-local error type in `src/error.rs` (thiserror) implementing
+`std::error::Error`; `main` returns `runnerctl::Result<()>`, so the runtime
+maps it to a message on stderr and a non-zero exit code. No panics on
 expected input paths.
 
 ## Testing
 
-Unit tests in-module (`#[cfg(test)]`) run with `cargo test --locked`. The
-crate currently has zero tests. All validation additionally goes through
+Unit tests in-module (`#[cfg(test)]`) plus a `compile_fail` doctest on
+`Id<T>` proving that a cross-type ID assignment does not compile; run with
+`cargo test --locked`. The crate currently has 10 unit tests and 1 doctest.
+All validation additionally goes through
 `cargo fmt --all -- --check`, `cargo check --locked --all-targets`,
 `cargo clippy --locked --all-targets -- -D warnings`, and
 `cargo build --locked` via `factory/checks.sh`.
 
 ## Scope note
 
-This architecture introduces no features: it only describes how the
-stdlib-only CLI foundation (argument parsing, subcommand dispatch, error
-handling, unit tests) will be structured once feature requirements exist.
+The domain and configuration slice adds typed IDs, four domain models and
+TOML config; the CLI foundation (argument parsing, subcommand dispatch)
+remains to be built once feature requirements exist.

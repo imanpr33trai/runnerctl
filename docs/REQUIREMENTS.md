@@ -2,11 +2,16 @@
 
 Functional requirements identifiable in the repository today.
 
-## Current requirements (skeleton only)
+## Current requirements (domain/config slice)
 
 1. The crate builds with `cargo build --locked`.
-2. The binary runs with `cargo run --` and prints `Hello, world!`.
-3. The repository passes `factory/checks.sh` (`cargo fmt --all -- --check`,
+2. The binary runs with `cargo run --`, loads `~/.config/runnerctl/config.toml`
+   (a missing file yields an empty config; a load error exits non-zero), and
+   prints `Hello, world!`.
+3. The library exposes typed ULID identifiers (`Id<T>`), the core domain
+   models (`Repository`, `Workflow`, `Job`, `Step`), TOML config load/save,
+   and the crate `Error`/`Result` types.
+4. The repository passes `factory/checks.sh` (`cargo fmt --all -- --check`,
    `cargo check --locked --all-targets`, `cargo clippy --locked --all-targets
    -- -D warnings`, `cargo test --locked`, `cargo build --locked`).
 

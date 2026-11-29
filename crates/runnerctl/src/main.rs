@@ -5,6 +5,7 @@ use tracing_subscriber::EnvFilter;
 use runnerctl_domain as _;
 
 fn main() -> runnerctl_error::Result<()> {
+    let _config = runnerctl_domain::Config::load()?;
     tracing_subscriber::fmt()
         .json()
         .with_writer(std::io::stderr)

@@ -14,6 +14,18 @@ pub enum Error {
     /// A CLI usage error.
     #[error("cli error: {0}")]
     Cli(String),
+    /// A configuration I/O error.
+    #[error("config i/o error: {0}")]
+    ConfigIo(std::io::Error),
+    /// A configuration parse error.
+    #[error("config parse error: {0}")]
+    ConfigParse(toml::de::Error),
+    /// A configuration write error.
+    #[error("config write error: {0}")]
+    ConfigWrite(toml::ser::Error),
+    /// Config directory not available.
+    #[error("config directory not available")]
+    Dirs,
     /// An error with additional context attached.
     #[error("{context}: {source}")]
     Context {

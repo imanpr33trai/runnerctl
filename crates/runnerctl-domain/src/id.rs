@@ -60,6 +60,11 @@ impl<T> Id<T> {
         Id(Ulid::nil(), PhantomData)
     }
 
+    /// Wraps an existing ULID as an `Id<T>`.
+    pub fn from_ulid(ulid: Ulid) -> Self {
+        Id(ulid, PhantomData)
+    }
+
     /// Deserializes an `Id<T>` from a ULID string or a numeric string.
     ///
     /// For numeric strings (Tailscale peer IDs), a deterministic hash-to-ULID

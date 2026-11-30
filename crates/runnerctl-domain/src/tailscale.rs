@@ -1,9 +1,11 @@
 //! Tailscale peer domain models and JSON parsing.
 
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::str::FromStr;
 
-use serde::{Deserialize, Serialize, de::Error as DeError};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeError};
+use chrono::{DateTime, Utc};
 
 use crate::id::Id;
 use runnerctl_error::{Error, Result};
@@ -38,16 +40,13 @@ impl fmt::Display for TransportType {
 }
 
 /// Status of a Tailscale peer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PeerStatus {
     /// Peer is online and reachable.
     Online,
     /// Peer is offline.
     Offline,
-    /// Peer status is unknown.
-    #[default]
-    Unknown,
 }
 
 impl fmt::Display for PeerStatus {
@@ -55,17 +54,14 @@ impl fmt::Display for PeerStatus {
         match self {
             PeerStatus::Online => write!(f, "online"),
             PeerStatus::Offline => write!(f, "offline"),
-            PeerStatus::Unknown => write!(f, "unknown"),
         }
     }
 }
 
 /// Tags associated with a Tailscale peer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PeerTags {
-    /// List of tag strings (e.g., "tag:server", "tag:database").
-    pub tags: Vec<String>,
-}
+#[serde(transparent)]
+pub struct PeerTags(pub Vec<String>);
 
 impl PeerTags {
     /// Creates a new empty `PeerTags`.
@@ -75,17 +71,17 @@ impl PeerTags {
 
     /// Creates `PeerTags` from a list of tag strings.
     pub fn from_tags(tags: Vec<String>) -> Self {
-        Self { tags }
+        Self(tags)
     }
 
     /// Returns true if the peer has any tags.
-    pub fn has_tags(&self) -> bool {
-        !self.tags.is_empty()
+    pub fn is_tagged(&self) -> bool {
+        !self.0.is_empty()
     }
 
-    /// Returns true if the peer has a specific tag.
-    pub fn has_tag(&self, tag: &str) -> bool {
-        self.tags.iter().any(|t| t == tag)
+    /// Returns an iterator over the tags.
+    pub fn iter(&self) -> std::slice::Iter<'_, String> {
+        self.0.iter()
     }
 }
 
@@ -95,22 +91,23 @@ pub struct Peer {
     /// Unique identifier for the peer.
     pub id: PeerId,
     /// Hostname of the peer.
+    #[serde(rename = "HostName")]
     pub hostname: String,
     /// DNS name of the peer (if set).
     #[serde(rename = "DNSName", default)]
-    pub dns_name: String,
-    /// Tailscale IP addresses of the peer.
-    #[serde(rename = "TailscaleIPs")]
-    pub tailscale_ips: Vec<IpAddr>,
+    pub dns_name: Option<String>,
+    /// Tailscale IP addresses with CIDR notation.
+    #[serde(rename = "Addresses")]
+    pub addresses: Vec<IpNet>,
     /// Transport type (direct, peer-relay, derp, unknown).
     #[serde(rename = "TransportType", default)]
     pub transport_type: TransportType,
     /// Online status.
-    #[serde(rename = "Online", default)]
+    #[serde(rename = "Online")]
     pub online: bool,
-    /// Last seen timestamp (Unix epoch seconds).
-    #[serde(rename = "LastSeen", default)]
-    pub last_seen: i64,
+    /// Last seen timestamp (RFC3339).
+    #[serde(rename = "LastSeen", deserialize_with = "deserialize_rfc3339")]
+    pub last_seen: DateTime<Utc>,
     /// User who owns the peer.
     #[serde(rename = "User", default)]
     pub user: String,
@@ -120,78 +117,78 @@ pub struct Peer {
     /// Tags associated with the peer.
     #[serde(rename = "Tags", default)]
     pub tags: PeerTags,
-    /// Whether the peer is active (based on LastSeen and Online).
-    #[serde(skip)]
-    pub active: bool,
 }
 
-impl Peer {
-    /// Creates a new `Peer` with default values.
-    pub fn new() -> Self {
-        Self::default()
+/// IP network with CIDR notation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IpNet(ipnet::IpNet);
+
+impl IpNet {
+    /// Creates a new `IpNet` from an address and prefix length.
+    pub fn new(addr: IpAddr, prefix_len: u8) -> Result<Self, ipnet::PrefixLenError> {
+        ipnet::IpNet::new(addr, prefix_len).map(Self)
     }
 
-    /// Classifies the peer based on its tags and online status.
-    pub fn classify(&self) -> PeerClassification {
-        PeerClassification {
-            is_tagged: self.tags.has_tags(),
-            is_online: self.online,
-            is_active: self.active,
-        }
+    /// Returns the IP address.
+    pub fn addr(&self) -> IpAddr {
+        self.0.addr()
     }
 
-    /// Updates the `active` field based on `LastSeen` and `Online`.
-    pub fn update_active(&mut self) {
-        use chrono::Utc;
-        let now = Utc::now().timestamp();
-        // Consider active if online and last seen within 5 minutes
-        self.active = self.online && (now - self.last_seen) <= 300;
+    /// Returns the prefix length.
+    pub fn prefix_len(&self) -> u8 {
+        self.0.prefix_len()
     }
 }
 
-impl Default for Peer {
-    fn default() -> Self {
-        Self {
-            id: PeerId::nil(),
-            hostname: String::new(),
-            dns_name: String::new(),
-            tailscale_ips: Vec::new(),
-            transport_type: TransportType::Unknown,
-            online: false,
-            last_seen: 0,
-            user: String::new(),
-            os: String::new(),
-            tags: PeerTags::new(),
-            active: false,
-        }
+impl fmt::Display for IpNet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
     }
 }
 
-/// Classification result for a Tailscale peer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PeerClassification {
-    /// Whether the peer has tags (tagged vs untagged).
-    pub is_tagged: bool,
-    /// Whether the peer is online.
-    pub is_online: bool,
-    /// Whether the peer is considered active.
-    pub is_active: bool,
+impl FromStr for IpNet {
+    type Err = ipnet::AddrParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        s.parse().map(Self)
+    }
 }
 
-impl PeerClassification {
-    /// Returns a human-readable description of the classification.
-    pub fn describe(&self) -> String {
-        let tag_status = if self.is_tagged { "tagged" } else { "untagged" };
-        let online_status = if self.is_online { "online" } else { "offline" };
-        let active_status = if self.is_active { "active" } else { "idle" };
-        format!("{tag_status}, {online_status}, {active_status}")
+impl<'de> Deserialize<'de> for IpNet {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        IpNet::from_str(&s).map_err(DeError::custom)
     }
+}
+
+impl Serialize for IpNet {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&self.0.to_string())
+    }
+}
+
+fn deserialize_rfc3339<'de, D>(deserializer: D) -> Result<DateTime<Utc>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let s = String::deserialize(deserializer)?;
+    DateTime::parse_from_rfc3339(&s)
+        .map(|dt| dt.with_timezone(&Utc))
+        .map_err(DeError::custom)
 }
 
 /// Parses `tailscale status --json` output into a list of `Peer` objects.
 pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
     #[derive(Deserialize)]
     struct TailscaleStatus {
+        #[serde(rename = "Self")]
+        self_peer: Option<RawPeer>,
         #[serde(rename = "Peer")]
         peers: std::collections::HashMap<String, RawPeer>,
     }
@@ -200,18 +197,18 @@ pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
     struct RawPeer {
         #[serde(rename = "ID")]
         id: String,
-        #[serde(rename = "Hostname")]
+        #[serde(rename = "HostName")]
         hostname: String,
         #[serde(rename = "DNSName", default)]
-        dns_name: String,
-        #[serde(rename = "TailscaleIPs")]
-        tailscale_ips: Vec<String>,
+        dns_name: Option<String>,
+        #[serde(rename = "Addresses")]
+        addresses: Vec<String>,
         #[serde(rename = "TransportType", default)]
         transport_type: TransportType,
-        #[serde(rename = "Online", default)]
+        #[serde(rename = "Online")]
         online: bool,
-        #[serde(rename = "LastSeen", default)]
-        last_seen: i64,
+        #[serde(rename = "LastSeen", deserialize_with = "deserialize_rfc3339")]
+        last_seen: DateTime<Utc>,
         #[serde(rename = "User", default)]
         user: String,
         #[serde(rename = "OS", default)]
@@ -224,32 +221,58 @@ pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
         .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
 
     let mut peers = Vec::new();
-    for (_, raw) in status.peers {
+
+    // Add Self peer if present
+    if let Some(raw) = status.self_peer {
         let id = PeerId::deserialize_from_string(&raw.id)
             .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
 
-        let mut ips = Vec::new();
-        for ip_str in raw.tailscale_ips {
-            let ip = ip_str
-                .parse::<IpAddr>()
+        let mut addrs = Vec::new();
+        for addr_str in raw.addresses {
+            let addr = addr_str.parse::<IpNet>()
                 .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
-            ips.push(ip);
+            addrs.push(addr);
         }
 
-        let mut peer = Peer {
+        let peer = Peer {
             id,
             hostname: raw.hostname,
             dns_name: raw.dns_name,
-            tailscale_ips: ips,
-            transport_type: raw.transport_type,
+            addresses: addrs,
+            transport_type: TransportType::Unknown, // Always Unknown per spec
             online: raw.online,
             last_seen: raw.last_seen,
             user: raw.user,
             os: raw.os,
             tags: raw.tags,
-            active: false,
         };
-        peer.update_active();
+        peers.push(peer);
+    }
+
+    // Add all peers
+    for (_, raw) in status.peers {
+        let id = PeerId::deserialize_from_string(&raw.id)
+            .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
+
+        let mut addrs = Vec::new();
+        for addr_str in raw.addresses {
+            let addr = addr_str.parse::<IpNet>()
+                .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
+            addrs.push(addr);
+        }
+
+        let peer = Peer {
+            id,
+            hostname: raw.hostname,
+            dns_name: raw.dns_name,
+            addresses: addrs,
+            transport_type: TransportType::Unknown, // Always Unknown per spec
+            online: raw.online,
+            last_seen: raw.last_seen,
+            user: raw.user,
+            os: raw.os,
+            tags: raw.tags,
+        };
         peers.push(peer);
     }
 
@@ -260,6 +283,7 @@ pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::net::{Ipv4Addr, Ipv6Addr};
 
     #[test]
     fn transport_type_round_trip() {
@@ -278,7 +302,7 @@ mod tests {
 
     #[test]
     fn peer_status_round_trip() {
-        let statuses = vec![PeerStatus::Online, PeerStatus::Offline, PeerStatus::Unknown];
+        let statuses = vec![PeerStatus::Online, PeerStatus::Offline];
         for s in statuses {
             let json = serde_json::to_string(&s).unwrap();
             let back: PeerStatus = serde_json::from_str(&json).unwrap();
@@ -287,121 +311,134 @@ mod tests {
     }
 
     #[test]
-    fn peer_tags_has_tags() {
+    fn peer_tags_is_tagged_and_iter() {
         let empty = PeerTags::new();
-        assert!(!empty.has_tags());
+        assert!(!empty.is_tagged());
+        assert_eq!(empty.iter().count(), 0);
 
-        let with_tags = PeerTags::from_tags(vec!["tag:server".to_string()]);
-        assert!(with_tags.has_tags());
-        assert!(with_tags.has_tag("tag:server"));
-        assert!(!with_tags.has_tag("tag:database"));
+        let with_tags = PeerTags(vec!["tag:server".to_string(), "tag:db".to_string()]);
+        assert!(with_tags.is_tagged());
+        assert_eq!(with_tags.iter().count(), 2);
+        let tags: Vec<&String> = with_tags.iter().collect();
+        assert_eq!(tags, vec!["tag:server", "tag:db"]);
     }
 
     #[test]
-    fn parse_tailscale_status_empty() {
-        let output = r#"{"Peer":{}}"#;
-        let peers = parse_tailscale_status(output).unwrap();
-        assert!(peers.is_empty());
+    fn ipnet_parse_and_display() {
+        let v4: IpNet = "100.64.0.1/24".parse().unwrap();
+        assert_eq!(v4.0.addr(), IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)));
+        assert_eq!(v4.0.prefix_len(), 24);
+        assert_eq!(v4.to_string(), "100.64.0.1/24");
+
+        let v6: IpNet = "fd7a:115c:a1e0::1/128".parse().unwrap();
+        assert_eq!(v6.0.addr(), IpAddr::V6(Ipv6Addr::new(0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 1)));
+        assert_eq!(v6.0.prefix_len(), 128);
+        assert_eq!(v6.to_string(), "fd7a:115c:a1e0::1/128");
     }
 
     #[test]
-    fn parse_tailscale_status_single_peer() {
+    fn parse_tailscale_status_with_self_and_peers() {
         let output = json!({
+            "Self": {
+                "ID": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "HostName": "server-1",
+                "DNSName": "server-1.example.com.",
+                "Addresses": ["100.64.0.1/24", "fd7a:115c:a1e0::1/128"],
+                "TransportType": "direct",
+                "Online": true,
+                "LastSeen": "2024-01-15T10:30:00Z",
+                "User": "user@example.com",
+                "OS": "linux",
+                "Tags": ["tag:server"]
+            },
             "Peer": {
                 "peer-1": {
-                    "ID": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-                    "Hostname": "server-1",
-                    "DNSName": "server-1.example.com.",
-                    "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"],
-                    "TransportType": "direct",
-                    "Online": true,
-                    "LastSeen": 1700000000,
-                    "User": "user@example.com",
-                    "OS": "linux",
-                    "Tags": { "tags": ["tag:server"] }
-                }
-            }
-        })
-        .to_string();
-
-        let peers = parse_tailscale_status(&output).unwrap();
-        assert_eq!(peers.len(), 1);
-        let peer = &peers[0];
-        assert_eq!(peer.hostname, "server-1");
-        assert_eq!(peer.dns_name, "server-1.example.com.");
-        assert_eq!(peer.tailscale_ips.len(), 2);
-        assert_eq!(peer.transport_type, TransportType::Direct);
-        assert!(peer.online);
-        assert_eq!(peer.last_seen, 1700000000);
-        assert_eq!(peer.user, "user@example.com");
-        assert_eq!(peer.os, "linux");
-        assert!(peer.tags.has_tag("tag:server"));
-
-        let classification = peer.classify();
-        assert!(classification.is_tagged);
-        assert!(classification.is_online);
-    }
-
-    #[test]
-    fn parse_tailscale_status_multiple_peers() {
-        let output = json!({
-            "Peer": {
-                "peer-1": {
-                    "ID": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-                    "Hostname": "server-1",
+                    "ID": "1234567890",
+                    "HostName": "laptop-1",
                     "DNSName": "",
-                    "TailscaleIPs": ["100.64.0.1"],
-                    "TransportType": "direct",
-                    "Online": true,
-                    "LastSeen": 1700000000,
-                    "User": "user@example.com",
-                    "OS": "linux",
-                    "Tags": { "tags": [] }
-                },
-                "peer-2": {
-                    "ID": "01ARZ3NDEKTSV4RRFFQ69G5FAW",
-                    "Hostname": "laptop-1",
-                    "DNSName": "",
-                    "TailscaleIPs": ["100.64.0.2"],
+                    "Addresses": ["100.64.0.2/24"],
                     "TransportType": "derp",
                     "Online": false,
-                    "LastSeen": 1690000000,
+                    "LastSeen": "2024-01-14T10:00:00Z",
                     "User": "user@example.com",
                     "OS": "macos",
-                    "Tags": { "tags": ["tag:device"] }
+                    "Tags": ["tag:device"]
                 }
             }
-        })
-        .to_string();
+        }).to_string();
 
         let peers = parse_tailscale_status(&output).unwrap();
         assert_eq!(peers.len(), 2);
 
-        let peer1 = &peers[0];
-        let classification1 = peer1.classify();
-        assert!(!classification1.is_tagged);
-        assert!(classification1.is_online);
+        // Self peer
+        let self_peer = &peers[0];
+        assert_eq!(self_peer.hostname, "server-1");
+        assert_eq!(self_peer.dns_name, Some("server-1.example.com.".to_string()));
+        assert_eq!(self_peer.addresses.len(), 2);
+        assert_eq!(self_peer.addresses[0].0.to_string(), "100.64.0.1/24");
+        assert_eq!(self_peer.addresses[1].0.to_string(), "fd7a:115c:a1e0::1/128");
+        assert!(self_peer.online);
+        assert_eq!(self_peer.user, "user@example.com");
+        assert_eq!(self_peer.os, "linux");
+        assert!(self_peer.tags.0.contains(&"tag:server".to_string()));
+        assert_eq!(self_peer.transport_type, TransportType::Unknown);
 
-        let peer2 = &peers[1];
-        let classification2 = peer2.classify();
-        assert!(classification2.is_tagged);
-        assert!(!classification2.is_online);
+        // Peer
+        let peer = &peers[1];
+        assert_eq!(peer.hostname, "laptop-1");
+        assert_eq!(peer.dns_name, None);
+        assert_eq!(peer.addresses.len(), 1);
+        assert_eq!(peer.addresses[0].0.to_string(), "100.64.0.2/24");
+        assert!(!peer.online);
+        assert_eq!(peer.user, "user@example.com");
+        assert_eq!(peer.os, "macos");
+        assert!(peer.tags.0.contains(&"tag:device".to_string()));
+        assert_eq!(peer.transport_type, TransportType::Unknown);
     }
 
     #[test]
-    fn peer_classification_describe() {
-        let c = PeerClassification {
-            is_tagged: true,
-            is_online: true,
-            is_active: true,
-        };
-        assert_eq!(c.describe(), "tagged, online, active");
+    fn parse_tailscale_status_numeric_id_fallback() {
+        // Numeric ID "1234567890" should be parsed via hash-to-ULID fallback
+        let output = json!({
+            "Self": {
+                "ID": "1234567890",
+                "HostName": "test",
+                "DNSName": "",
+                "Addresses": ["100.64.0.1/24"],
+                "TransportType": "direct",
+                "Online": true,
+                "LastSeen": "2024-01-15T10:30:00Z",
+                "User": "user@example.com",
+                "OS": "linux",
+                "Tags": []
+            },
+            "Peer": {}
+        }).to_string();
 
-        let c = PeerClassification {
-            is_tagged: false,
-            is_online: false,
-            is_active: false,
-        };
-        assert_eq!(c.describe(), "untagged, offline, idle");
+        let peers = parse_tailscale_status(&output).unwrap();
+        assert_eq!(peers.len(), 1);
+        // ID should be a valid ULID (deterministic hash of numeric ID)
+        assert!(!peers[0].id.to_string().is_empty());
+    }
+
+    #[test]
+    fn parse_tailscale_status_empty_peer() {
+        let output = json!({
+            "Self": {
+                "ID": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "HostName": "test",
+                "Addresses": ["100.64.0.1/24"],
+                "TransportType": "direct",
+                "Online": true,
+                "LastSeen": "2024-01-15T10:30:00Z",
+                "User": "user@example.com",
+                "OS": "linux",
+                "Tags": []
+            },
+            "Peer": {}
+        }).to_string();
+
+        let peers = parse_tailscale_status(&output).unwrap();
+        assert_eq!(peers.len(), 1);
     }
 }

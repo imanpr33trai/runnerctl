@@ -8,6 +8,7 @@ serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
+ipnet = { workspace = true }
 ulid = { workspace = true }
 thiserror = { workspace = true }
 dirs = { workspace = true }

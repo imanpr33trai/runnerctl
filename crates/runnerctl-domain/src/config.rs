@@ -1,9 +1,11 @@
 //! User configuration loaded from `~/.config/runnerctl/config.toml`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ssh::SshProfile;
 use runnerctl_error::{Error, Result};
 
 /// The runnerctl configuration.
@@ -11,6 +13,8 @@ use runnerctl_error::{Error, Result};
 pub struct Config {
     pub github_token: Option<String>,
     pub default_profile: Option<String>,
+    #[serde(default)]
+    pub ssh_profiles: HashMap<String, SshProfile>,
 }
 
 impl Config {
@@ -45,7 +49,9 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ssh::SshProfile;
     use crate::test_support::env_lock;
+    use std::path::PathBuf;
 
     fn set_home(dir: &std::path::Path) {
         // SAFETY: the shared env_lock mutex serializes all tests that touch these vars.
@@ -63,6 +69,7 @@ mod tests {
         let config = Config::load().unwrap();
         assert!(config.github_token.is_none());
         assert!(config.default_profile.is_none());
+        assert!(config.ssh_profiles.is_empty());
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -77,6 +84,7 @@ mod tests {
         let config = Config {
             github_token: Some("token123".to_string()),
             default_profile: Some("linux".to_string()),
+            ssh_profiles: HashMap::new(),
         };
         config.save().unwrap();
         assert!(
@@ -89,6 +97,86 @@ mod tests {
         let loaded = Config::load().unwrap();
         assert_eq!(loaded.github_token.as_deref(), Some("token123"));
         assert_eq!(loaded.default_profile.as_deref(), Some("linux"));
+        assert!(loaded.ssh_profiles.is_empty());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn save_load_round_trip_with_ssh_profiles() {
+        let _guard = env_lock().lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("runnerctl-test-ssh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        set_home(&dir);
+
+        let mut profiles = HashMap::new();
+        profiles.insert(
+            "prod".to_string(),
+            SshProfile::new("prod", "10.0.0.5")
+                .with_port(2222)
+                .with_user("deploy")
+                .with_identity_file("~/.ssh/id_ed25519")
+                .with_known_hosts_file("~/.ssh/known_hosts")
+                .with_extra_args(vec!["-o", "ServerAliveInterval=30"]),
+        );
+        profiles.insert(
+            "staging".to_string(),
+            SshProfile::new("staging", "10.0.0.6").with_port(222),
+        );
+
+        let config = Config {
+            github_token: Some("token123".to_string()),
+            default_profile: Some("linux".to_string()),
+            ssh_profiles: profiles,
+        };
+        config.save().unwrap();
+
+        let loaded = Config::load().unwrap();
+        assert_eq!(loaded.github_token.as_deref(), Some("token123"));
+        assert_eq!(loaded.default_profile.as_deref(), Some("linux"));
+        assert_eq!(loaded.ssh_profiles.len(), 2);
+
+        let prod = loaded.ssh_profiles.get("prod").unwrap();
+        assert_eq!(prod.host, "10.0.0.5");
+        assert_eq!(prod.port, 2222);
+        assert_eq!(prod.user.as_deref(), Some("deploy"));
+        assert_eq!(
+            prod.identity_file.as_deref(),
+            Some(PathBuf::from("~/.ssh/id_ed25519")).as_deref()
+        );
+        assert_eq!(
+            prod.known_hosts_file.as_deref(),
+            Some(PathBuf::from("~/.ssh/known_hosts")).as_deref()
+        );
+        assert_eq!(prod.extra_args, vec!["-o", "ServerAliveInterval=30"]);
+
+        let staging = loaded.ssh_profiles.get("staging").unwrap();
+        assert_eq!(staging.host, "10.0.0.6");
+        assert_eq!(staging.port, 222);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn load_legacy_config_without_ssh_profiles() {
+        let _guard = env_lock().lock().unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("runnerctl-test-legacy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        set_home(&dir);
+
+        let config_path = dir.join("xdg").join("runnerctl").join("config.toml");
+        std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &config_path,
+            "github_token = \"old_token\"\ndefault_profile = \"macos\"\n",
+        )
+        .unwrap();
+
+        let loaded = Config::load().unwrap();
+        assert_eq!(loaded.github_token.as_deref(), Some("old_token"));
+        assert_eq!(loaded.default_profile.as_deref(), Some("macos"));
+        assert!(loaded.ssh_profiles.is_empty());
 
         std::fs::remove_dir_all(&dir).ok();
     }

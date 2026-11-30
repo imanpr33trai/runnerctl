@@ -1,7 +1,9 @@
 //! Command-line parsing for runnerctl.
 
 use clap::{Args, Parser, Subcommand};
-use runnerctl_domain::{Config, FleetRegistry, GitHubClient, Id, Repository, Runner, Workflow};
+use runnerctl_domain::{
+    Config, FleetRegistry, GitHubClient, Id, Repository, Runner, SshProfile, Workflow,
+};
 use runnerctl_error::{Context, Error, Result};
 
 pub use runnerctl_domain;
@@ -37,6 +39,8 @@ enum Command {
     Github(GithubArgs),
     /// Manage the fleet of registered runners.
     Fleet(FleetArgs),
+    /// Manage SSH connection profiles.
+    Ssh(SshArgs),
 }
 
 #[derive(Debug, Args)]
@@ -90,6 +94,64 @@ struct FleetArgs {
     command: FleetCommand,
 }
 
+/// SSH profile management commands.
+#[derive(Debug, Args)]
+struct SshArgs {
+    #[command(subcommand)]
+    command: SshCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum SshCommand {
+    /// Manage SSH connection profiles.
+    Profile(ProfileArgs),
+}
+
+#[derive(Debug, Args)]
+struct ProfileArgs {
+    #[command(subcommand)]
+    command: ProfileCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ProfileCommand {
+    /// Add a new SSH profile.
+    Add {
+        /// Profile label (unique identifier).
+        label: String,
+        /// Remote host to connect to.
+        #[arg(long)]
+        host: String,
+        /// SSH port (default: 22).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Username for SSH authentication.
+        #[arg(long)]
+        user: Option<String>,
+        /// Path to SSH identity file (private key).
+        #[arg(long)]
+        identity_file: Option<String>,
+        /// Path to known_hosts file.
+        #[arg(long)]
+        known_hosts_file: Option<String>,
+        /// Extra SSH command-line arguments (can be repeated).
+        #[arg(long)]
+        extra_args: Vec<String>,
+    },
+    /// List all SSH profiles.
+    List,
+    /// Show details of a specific SSH profile.
+    Show {
+        /// Profile label.
+        label: String,
+    },
+    /// Remove an SSH profile.
+    Remove {
+        /// Profile label.
+        label: String,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 enum FleetCommand {
     /// List all registered runners.
@@ -139,6 +201,7 @@ pub fn run_cli(cli: Cli) -> Result<()> {
             runtime.block_on(run_github(args.command))
         }
         Command::Fleet(args) => run_fleet(args.command),
+        Command::Ssh(args) => run_ssh(args.command),
     }
 }
 
@@ -280,6 +343,137 @@ fn format_opt_id<T>(id: Option<Id<T>>) -> String {
     id.map(|i| i.to_string()).unwrap_or_else(|| "-".to_string())
 }
 
+/// Runs the SSH profile subcommands.
+fn run_ssh(command: SshCommand) -> Result<()> {
+    match command {
+        SshCommand::Profile(args) => run_ssh_profile(args.command),
+    }
+}
+
+fn run_ssh_profile(command: ProfileCommand) -> Result<()> {
+    match command {
+        ProfileCommand::Add {
+            label,
+            host,
+            port,
+            user,
+            identity_file,
+            known_hosts_file,
+            extra_args,
+        } => {
+            let mut config = Config::load()?;
+            if config.ssh_profiles.contains_key(&label) {
+                return Err(Error::Cli(format!("ssh profile already exists: {label}")));
+            }
+            let mut profile = SshProfile::new(&label, host);
+            if let Some(p) = port {
+                profile = profile.with_port(p);
+            }
+            if let Some(u) = user {
+                profile = profile.with_user(u);
+            }
+            if let Some(path) = identity_file {
+                profile = profile.with_identity_file(path);
+            }
+            if let Some(path) = known_hosts_file {
+                profile = profile.with_known_hosts_file(path);
+            }
+            if !extra_args.is_empty() {
+                profile = profile.with_extra_args(extra_args);
+            }
+            config.ssh_profiles.insert(label.clone(), profile);
+            config.save()?;
+            println!("SSH profile '{label}' added.");
+            Ok(())
+        }
+        ProfileCommand::List => {
+            let config = Config::load()?;
+            if config.ssh_profiles.is_empty() {
+                println!("No SSH profiles configured.");
+                return Ok(());
+            }
+            let header = ["LABEL", "HOST", "PORT", "USER"];
+            let rows: Vec<[String; 4]> = config
+                .ssh_profiles
+                .iter()
+                .map(|(label, profile)| {
+                    [
+                        label.clone(),
+                        profile.host.clone(),
+                        profile.port.to_string(),
+                        profile.user.clone().unwrap_or_else(|| "-".to_string()),
+                    ]
+                })
+                .collect();
+            let mut widths = header.map(str::len);
+            for row in &rows {
+                for (i, cell) in row.iter().enumerate() {
+                    widths[i] = widths[i].max(cell.len());
+                }
+            }
+            let print_row = |cells: &[String; 4]| {
+                let line = cells
+                    .iter()
+                    .enumerate()
+                    .map(|(i, cell)| format!("{cell:<w$}", w = widths[i]))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                println!("{line}");
+            };
+            print_row(&header.map(str::to_string));
+            for row in &rows {
+                print_row(row);
+            }
+            Ok(())
+        }
+        ProfileCommand::Show { label } => {
+            let config = Config::load()?;
+            let profile = config
+                .ssh_profiles
+                .get(&label)
+                .ok_or_else(|| Error::Cli(format!("ssh profile not found: {label}")))?;
+            println!("LABEL: {}", label);
+            println!("HOST: {}", profile.host);
+            println!("PORT: {}", profile.port);
+            println!("USER: {}", profile.user.as_deref().unwrap_or("-"));
+            println!(
+                "IDENTITY_FILE: {}",
+                profile
+                    .identity_file
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "-".to_string())
+            );
+            println!(
+                "KNOWN_HOSTS_FILE: {}",
+                profile
+                    .known_hosts_file
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "-".to_string())
+            );
+            println!(
+                "EXTRA_ARGS: {}",
+                if profile.extra_args.is_empty() {
+                    "-".to_string()
+                } else {
+                    profile.extra_args.join(" ")
+                }
+            );
+            Ok(())
+        }
+        ProfileCommand::Remove { label } => {
+            let mut config = Config::load()?;
+            if config.ssh_profiles.remove(&label).is_none() {
+                return Err(Error::Cli(format!("ssh profile not found: {label}")));
+            }
+            config.save()?;
+            println!("SSH profile '{label}' removed.");
+            Ok(())
+        }
+    }
+}
+
 /// Prints every field of a runner, one per line.
 fn print_runner_details(runner: &Runner) {
     println!("ID: {}", runner.id);
@@ -416,5 +610,105 @@ mod tests {
         }
         let cli = Cli::try_parse_from(["runnerctl", "fleet", "list"]).unwrap();
         assert!(!cli.quiet());
+    }
+
+    #[test]
+    fn parses_ssh_profile_add() {
+        let cli = Cli::try_parse_from([
+            "runnerctl",
+            "ssh",
+            "profile",
+            "add",
+            "prod",
+            "--host",
+            "10.0.0.5",
+            "--port",
+            "2222",
+            "--user",
+            "deploy",
+            "--identity-file",
+            "~/.ssh/id_ed25519",
+            "--known-hosts-file",
+            "~/.ssh/known_hosts",
+            "--extra-args",
+            "arg1",
+            "--extra-args",
+            "arg2",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Ssh(SshArgs {
+                command: SshCommand::Profile(ProfileArgs {
+                    command: ProfileCommand::Add { label, host, port, user, identity_file, known_hosts_file, extra_args }
+                })
+            }) if label == "prod" && host == "10.0.0.5" && port == Some(2222) && user == Some("deploy".to_string()) && identity_file == Some("~/.ssh/id_ed25519".to_string()) && known_hosts_file == Some("~/.ssh/known_hosts".to_string()) && extra_args == vec!["arg1", "arg2"]
+        ));
+    }
+
+    #[test]
+    fn parses_ssh_profile_add_minimal() {
+        let cli = Cli::try_parse_from([
+            "runnerctl",
+            "ssh",
+            "profile",
+            "add",
+            "minimal",
+            "--host",
+            "example.com",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Ssh(SshArgs {
+                command: SshCommand::Profile(ProfileArgs {
+                    command: ProfileCommand::Add { label, host, port, user, identity_file, known_hosts_file, extra_args }
+                })
+            }) if label == "minimal" && host == "example.com" && port.is_none() && user.is_none() && identity_file.is_none() && known_hosts_file.is_none() && extra_args.is_empty()
+        ));
+    }
+
+    #[test]
+    fn rejects_ssh_profile_add_without_host() {
+        assert!(Cli::try_parse_from(["runnerctl", "ssh", "profile", "add", "prod"]).is_err());
+    }
+
+    #[test]
+    fn parses_ssh_profile_list() {
+        let cli = Cli::try_parse_from(["runnerctl", "ssh", "profile", "list"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Ssh(SshArgs {
+                command: SshCommand::Profile(ProfileArgs {
+                    command: ProfileCommand::List
+                })
+            })
+        ));
+    }
+
+    #[test]
+    fn parses_ssh_profile_show() {
+        let cli = Cli::try_parse_from(["runnerctl", "ssh", "profile", "show", "prod"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Ssh(SshArgs {
+                command: SshCommand::Profile(ProfileArgs {
+                    command: ProfileCommand::Show { label }
+                })
+            }) if label == "prod"
+        ));
+    }
+
+    #[test]
+    fn parses_ssh_profile_remove() {
+        let cli = Cli::try_parse_from(["runnerctl", "ssh", "profile", "remove", "prod"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Ssh(SshArgs {
+                command: SshCommand::Profile(ProfileArgs {
+                    command: ProfileCommand::Remove { label }
+                })
+            }) if label == "prod"
+        ));
     }
 }

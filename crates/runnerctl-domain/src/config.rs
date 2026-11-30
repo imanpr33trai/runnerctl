@@ -134,9 +134,11 @@ mod tests {
         let loaded = Config::load().unwrap();
         assert_eq!(loaded.github_token.as_deref(), Some("token123"));
         assert_eq!(loaded.default_profile.as_deref(), Some("linux"));
+        assert_eq!(loaded.ssh_profiles, config.ssh_profiles);
         assert_eq!(loaded.ssh_profiles.len(), 2);
 
         let prod = loaded.ssh_profiles.get("prod").unwrap();
+        assert_eq!(prod.label, "prod");
         assert_eq!(prod.host, "10.0.0.5");
         assert_eq!(prod.port, 2222);
         assert_eq!(prod.user.as_deref(), Some("deploy"));
@@ -151,6 +153,7 @@ mod tests {
         assert_eq!(prod.extra_args, vec!["-o", "ServerAliveInterval=30"]);
 
         let staging = loaded.ssh_profiles.get("staging").unwrap();
+        assert_eq!(staging.label, "staging");
         assert_eq!(staging.host, "10.0.0.6");
         assert_eq!(staging.port, 222);
 

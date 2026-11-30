@@ -647,6 +647,38 @@ mod tests {
     }
 
     #[test]
+    fn parses_ssh_profile_add_extra_args_with_hyphen_values() {
+        let cli = Cli::try_parse_from([
+            "runnerctl",
+            "ssh",
+            "profile",
+            "add",
+            "prod",
+            "--host",
+            "10.0.0.5",
+            "--port",
+            "2222",
+            "--user",
+            "deploy",
+            "--identity-file",
+            "~/.ssh/id_ed25519",
+            "--extra-args",
+            "-o",
+            "--extra-args",
+            "ServerAliveInterval=30",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Ssh(SshArgs {
+                command: SshCommand::Profile(ProfileArgs {
+                    command: ProfileCommand::Add { extra_args, .. }
+                })
+            }) if extra_args == vec!["-o", "ServerAliveInterval=30"]
+        ));
+    }
+
+    #[test]
     fn parses_ssh_profile_add_minimal() {
         let cli = Cli::try_parse_from([
             "runnerctl",

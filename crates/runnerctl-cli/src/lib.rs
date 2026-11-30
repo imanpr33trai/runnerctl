@@ -135,7 +135,7 @@ enum ProfileCommand {
         #[arg(long)]
         known_hosts_file: Option<String>,
         /// Extra SSH command-line arguments (can be repeated).
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         extra_args: Vec<String>,
     },
     /// List all SSH profiles.

@@ -3,18 +3,81 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ssh::SshProfile;
 use runnerctl_error::{Error, Result};
 
 /// The runnerctl configuration.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct Config {
     pub github_token: Option<String>,
     pub default_profile: Option<String>,
-    #[serde(default)]
     pub ssh_profiles: HashMap<String, SshProfile>,
+}
+
+impl Serialize for Config {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        if let Some(ref token) = self.github_token {
+            map.serialize_entry("github_token", token)?;
+        }
+        if let Some(ref profile) = self.default_profile {
+            map.serialize_entry("default_profile", profile)?;
+        }
+        if !self.ssh_profiles.is_empty() {
+            // Use a helper struct to serialize ssh_profiles with custom key-value serialization
+            struct SshProfilesWrapper<'a>(&'a HashMap<String, SshProfile>);
+            impl Serialize for SshProfilesWrapper<'_> {
+                fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+                where
+                    S: Serializer,
+                {
+                    let mut map = serializer.serialize_map(Some(self.0.len()))?;
+                    for (label, profile) in self.0 {
+                        let mut profile_for_serialize = profile.clone();
+                        profile_for_serialize.label.clear(); // Don't serialize label in value
+                        map.serialize_entry(label, &profile_for_serialize)?;
+                    }
+                    map.end()
+                }
+            }
+            map.serialize_entry("ssh_profiles", &SshProfilesWrapper(&self.ssh_profiles))?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Config {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct ConfigHelper {
+            github_token: Option<String>,
+            default_profile: Option<String>,
+            ssh_profiles: Option<HashMap<String, SshProfile>>,
+        }
+
+        let helper = ConfigHelper::deserialize(deserializer)?;
+        let mut config = Config {
+            github_token: helper.github_token,
+            default_profile: helper.default_profile,
+            ssh_profiles: HashMap::new(),
+        };
+        if let Some(profiles) = helper.ssh_profiles {
+            for (label, mut profile) in profiles {
+                profile.label = label.clone(); // Set label from map key
+                config.ssh_profiles.insert(label, profile);
+            }
+        }
+        Ok(config)
+    }
 }
 
 impl Config {

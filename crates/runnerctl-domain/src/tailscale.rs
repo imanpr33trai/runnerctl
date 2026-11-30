@@ -1,11 +1,11 @@
 //! Tailscale peer domain models and JSON parsing.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 use std::str::FromStr;
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeError};
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeError};
 
 use crate::id::Id;
 use runnerctl_error::{Error, Result};
@@ -183,6 +183,15 @@ where
         .map_err(DeError::custom)
 }
 
+/// Custom deserializer for DNSName: empty string becomes None
+fn deserialize_dns_name<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let s = String::deserialize(deserializer)?;
+    if s.is_empty() { Ok(None) } else { Ok(Some(s)) }
+}
+
 /// Parses `tailscale status --json` output into a list of `Peer` objects.
 pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
     #[derive(Deserialize)]
@@ -199,11 +208,12 @@ pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
         id: String,
         #[serde(rename = "HostName")]
         hostname: String,
-        #[serde(rename = "DNSName", default)]
+        #[serde(rename = "DNSName", default, deserialize_with = "deserialize_dns_name")]
         dns_name: Option<String>,
         #[serde(rename = "Addresses")]
         addresses: Vec<String>,
         #[serde(rename = "TransportType", default)]
+        #[allow(dead_code)]
         transport_type: TransportType,
         #[serde(rename = "Online")]
         online: bool,
@@ -229,7 +239,8 @@ pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
 
         let mut addrs = Vec::new();
         for addr_str in raw.addresses {
-            let addr = addr_str.parse::<IpNet>()
+            let addr = addr_str
+                .parse::<IpNet>()
                 .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
             addrs.push(addr);
         }
@@ -256,7 +267,8 @@ pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
 
         let mut addrs = Vec::new();
         for addr_str in raw.addresses {
-            let addr = addr_str.parse::<IpNet>()
+            let addr = addr_str
+                .parse::<IpNet>()
                 .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
             addrs.push(addr);
         }
@@ -331,7 +343,10 @@ mod tests {
         assert_eq!(v4.to_string(), "100.64.0.1/24");
 
         let v6: IpNet = "fd7a:115c:a1e0::1/128".parse().unwrap();
-        assert_eq!(v6.0.addr(), IpAddr::V6(Ipv6Addr::new(0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 1)));
+        assert_eq!(
+            v6.0.addr(),
+            IpAddr::V6(Ipv6Addr::new(0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 1))
+        );
         assert_eq!(v6.0.prefix_len(), 128);
         assert_eq!(v6.to_string(), "fd7a:115c:a1e0::1/128");
     }
@@ -365,7 +380,8 @@ mod tests {
                     "Tags": ["tag:device"]
                 }
             }
-        }).to_string();
+        })
+        .to_string();
 
         let peers = parse_tailscale_status(&output).unwrap();
         assert_eq!(peers.len(), 2);
@@ -373,10 +389,16 @@ mod tests {
         // Self peer
         let self_peer = &peers[0];
         assert_eq!(self_peer.hostname, "server-1");
-        assert_eq!(self_peer.dns_name, Some("server-1.example.com.".to_string()));
+        assert_eq!(
+            self_peer.dns_name,
+            Some("server-1.example.com.".to_string())
+        );
         assert_eq!(self_peer.addresses.len(), 2);
         assert_eq!(self_peer.addresses[0].0.to_string(), "100.64.0.1/24");
-        assert_eq!(self_peer.addresses[1].0.to_string(), "fd7a:115c:a1e0::1/128");
+        assert_eq!(
+            self_peer.addresses[1].0.to_string(),
+            "fd7a:115c:a1e0::1/128"
+        );
         assert!(self_peer.online);
         assert_eq!(self_peer.user, "user@example.com");
         assert_eq!(self_peer.os, "linux");
@@ -413,7 +435,8 @@ mod tests {
                 "Tags": []
             },
             "Peer": {}
-        }).to_string();
+        })
+        .to_string();
 
         let peers = parse_tailscale_status(&output).unwrap();
         assert_eq!(peers.len(), 1);
@@ -436,7 +459,8 @@ mod tests {
                 "Tags": []
             },
             "Peer": {}
-        }).to_string();
+        })
+        .to_string();
 
         let peers = parse_tailscale_status(&output).unwrap();
         assert_eq!(peers.len(), 1);

@@ -60,15 +60,38 @@ impl<T> Id<T> {
         Id(Ulid::nil(), PhantomData)
     }
 
-    /// Deserializes an `Id<T>` from a ULID string.
+    /// Deserializes an `Id<T>` from a ULID string or a numeric string.
     ///
-    /// This is useful when parsing external JSON formats that don't use
-    /// serde's deserializer (e.g., when manually parsing a field from a
-    /// `serde_json::Value`).
+    /// For numeric strings (Tailscale peer IDs), a deterministic hash-to-ULID
+    /// fallback is used to produce a valid ULID that is consistent across parses.
     pub fn deserialize_from_string(s: &str) -> Result<Self> {
-        Ulid::from_string(s)
-            .map(|u| Id(u, PhantomData))
-            .map_err(|e| Error::ConfigParse(serde::de::Error::custom(e.to_string())))
+        // First try parsing as a standard ULID
+        if let Ok(u) = Ulid::from_string(s) {
+            return Ok(Id(u, PhantomData));
+        }
+
+        // Fallback: if it's a numeric string, hash it to a deterministic ULID
+        if s.chars().all(|c| c.is_ascii_digit()) {
+            use std::collections::hash_map::DefaultHasher;
+            use std::hash::{Hash, Hasher};
+
+            let mut hasher = DefaultHasher::new();
+            s.hash(&mut hasher);
+            let hash = hasher.finish();
+
+            // Create a ULID from the hash (using first 16 bytes of hash)
+            let mut bytes = [0u8; 16];
+            bytes[0..8].copy_from_slice(&hash.to_be_bytes());
+            // Fill remaining bytes with a fixed pattern for determinism
+            bytes[8..16].copy_from_slice(&0xFEDCBA9876543210u64.to_be_bytes());
+
+            let u = Ulid::from_bytes(bytes);
+            return Ok(Id(u, PhantomData));
+        }
+
+        Err(Error::ConfigParse(serde::de::Error::custom(
+            "invalid ULID or numeric ID".to_string(),
+        )))
     }
 }
 

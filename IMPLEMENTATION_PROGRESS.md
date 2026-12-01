@@ -5,8 +5,11 @@ Tracking document for the phases in `IMPLEMENTATION_PLAN.md`.
 | Phase | Status | Progress notes |
 | --- | --- | --- |
 | Phase 0 — Project discovery and architecture | Done | Merged via PR #14; the 8 documentation files exist |
-| Domain and configuration slice (factory issue #3) | In review | Typed ULID IDs (`src/id.rs`), domain models (`src/domain.rs`), TOML config (`src/config.rs`), error types (`src/error.rs`), library root (`src/lib.rs`) on branch `factory/003-phase-2-domain-and` (PR #15) |
-| Phase 1 — CLI foundation | Not started | |
-| Phase 2 — Error handling and exit codes | Not started | |
-| Phase 3 — Unit test coverage | Not started | |
+| Phase 1 — CLI foundation | Done | `clap` setup, `run()`, `version`, `github auth login|status|logout`, `github repo list` |
+| Phase 2 — Error handling and exit codes | Done | `runnerctl_error` crate with `Error`, `Result`, `Context` trait |
+| Phase 3 — Unit test coverage | Done | Unit tests for domain, config, CLI; `cargo test --locked` passes |
+| Phase 4 — GitHub Actions auth/repo-list | Done | `github auth login|status|logout`, `github repo list` with `reqwest`/`tokio` |
+| Phase 5 — Tailscale peer domain models | In review | `src/tailscale.rs` with `Peer`, `PeerId`, `parse_tailscale_status`, `PeerId` numeric ID fallback |
+| Phase 6 — Runner lifecycle & fleet registry | Merged | `FleetRegistry`, `Runner` lifecycle (`Requested`→`Provisioning`→`Ready`/`Failed`→`Running`/`Idle`→`Terminated`), `fleet` CLI |
+| Phase 7 — SSH connection profiles (data slice) | In review | `SshProfile` in `src/ssh.rs`, `Config::ssh_profiles` map, `ssh profile add|list|show|remove` CLI |
 | Later feature phases | Not started | Blocked on product requirements; see `KNOWN_ISSUES.md` |

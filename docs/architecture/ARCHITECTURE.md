@@ -28,7 +28,9 @@ Four crates under `crates/`:
   non-zero.
 - `crates/runnerctl-cli/` — `clap` command parsing and the `run()` entry
   point in `src/lib.rs`: the `github` group with `auth login|status|logout`
-  and `repo list`, executed on a `tokio` runtime.
+  and `repo list`, executed on a `tokio` runtime; the `ssh` group with
+  `ssh profile add|list|show|remove` for managing SSH connection profiles,
+  executed synchronously.
 - `crates/runnerctl-domain/` — core types and configuration:
   - `src/lib.rs` — library root exposing the public modules and re-exporting
     the key types.
@@ -39,12 +41,16 @@ Four crates under `crates/`:
     type `RepositoryListItem`.
   - `src/config.rs` — TOML configuration at `~/.config/runnerctl/config.toml`
     with `Config::load()` (missing file yields an empty config) and
-    `Config::save()`; holds the optional `github_token`.
+    `Config::save()`; holds the optional `github_token` and a map of
+    `ssh_profiles` keyed by label.
   - `src/github.rs` — async GitHub REST API client (`GitHubClient`) built on
     `reqwest` (rustls TLS) and `tokio`: `get_user()` validates a token via
     `GET /user`, `list_repos()` fetches `GET /user/repos`. The API base URL is
     the `https://api.github.com` constant; a 401 maps to a clean
     "invalid GitHub token" CLI error.
+  - `src/ssh.rs` — SSH connection profiles (`SshProfile`) with fields
+    `label`, `host`, `port`, `user`, `identity_file`, `known_hosts_file`,
+    `extra_args`; persisted in `Config::ssh_profiles` map keyed by label.
 - `crates/runnerctl-error/` — the shared error type (`Error`, `Result`,
   `Context` trait) used by all crates.
 

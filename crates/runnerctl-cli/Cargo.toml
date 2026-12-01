@@ -5,11 +5,8 @@ edition.workspace = true
 
 [dependencies]
 clap.workspace = true
-toml.workspace = true
 runnerctl-domain.workspace = true
 runnerctl-error.workspace = true
-tokio.workspace = true
-tracing.workspace = true
 
 [lints]
 workspace = true

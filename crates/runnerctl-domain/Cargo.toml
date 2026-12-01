@@ -12,9 +12,6 @@ ipnet = { workspace = true }
 ulid = { workspace = true }
 thiserror = { workspace = true }
 dirs = { workspace = true }
-reqwest = { workspace = true }
-tokio = { workspace = true }
-tracing = { workspace = true }
 runnerctl-error = { workspace = true }
 
 [dev-dependencies]

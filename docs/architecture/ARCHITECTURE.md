@@ -30,7 +30,8 @@ Four crates under `crates/`:
   point in `src/lib.rs`: the `github` group with `auth login|status|logout`
   and `repo list`, executed on a `tokio` runtime; the `ssh` group with
   `ssh profile add|list|show|remove` for managing SSH connection profiles,
-  executed synchronously.
+  executed synchronously; the `fleet` group with `fleet create|list|inspect`
+  for managing runner fleets.
 - `crates/runnerctl-domain/` — core types and configuration:
   - `src/lib.rs` — library root exposing the public modules and re-exporting
     the key types.
@@ -51,6 +52,12 @@ Four crates under `crates/`:
   - `src/ssh.rs` — SSH connection profiles (`SshProfile`) with fields
     `label`, `host`, `port`, `user`, `identity_file`, `known_hosts_file`,
     `extra_args`; persisted in `Config::ssh_profiles` map keyed by label.
+  - `src/registry.rs` — file-backed fleet registry (`FleetRegistry`) at
+    `~/.config/runnerctl/fleet.toml` with `Runner` lifecycle
+    (`Requested`→`Provisioning`→`Ready`/`Failed`→`Running`/`Idle`→`Terminated`).
+  - `src/tailscale.rs` — Tailscale peer domain models (`Peer`, `PeerId`,
+    `PeerStatus`, `TransportType`, `PeerTags`) and JSON parsing via
+    `parse_tailscale_status` for `tailscale status --json` output.
 - `crates/runnerctl-error/` — the shared error type (`Error`, `Result`,
   `Context` trait) used by all crates.
 
@@ -65,7 +72,7 @@ expected input paths.
 
 Unit tests in-module (`#[cfg(test)]`) plus a `compile_fail` doctest on
 `Id<T>` proving that a cross-type ID assignment does not compile; run with
-`cargo test --locked`. The workspace currently has 15 unit tests and 1
+`cargo test --locked`. The workspace currently has 57 unit tests and 1
 doctest. `GitHubClient`'s live HTTP behavior (request query/headers, 401
 mapping, other HTTP errors, end-to-end command output) is covered by the
 manual network checks documented in `TEST_REPORT.md`, because no mock HTTP

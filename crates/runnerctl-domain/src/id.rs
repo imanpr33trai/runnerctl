@@ -10,6 +10,8 @@ use std::marker::PhantomData;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ulid::Ulid;
 
+use runnerctl_error::{Error, Result};
+
 /// A typed identifier: a ULID tagged with the domain type `T`.
 ///
 /// The phantom type parameter keeps identifiers of different domain types
@@ -56,6 +58,45 @@ impl<T> Id<T> {
     /// Returns the all-zero identifier, useful as a sentinel in tests.
     pub fn nil() -> Self {
         Id(Ulid::nil(), PhantomData)
+    }
+
+    /// Wraps an existing ULID as an `Id<T>`.
+    pub fn from_ulid(ulid: Ulid) -> Self {
+        Id(ulid, PhantomData)
+    }
+
+    /// Deserializes an `Id<T>` from a ULID string or a numeric string.
+    ///
+    /// For numeric strings (Tailscale peer IDs), a deterministic hash-to-ULID
+    /// fallback is used to produce a valid ULID that is consistent across parses.
+    pub fn deserialize_from_string(s: &str) -> Result<Self> {
+        // First try parsing as a standard ULID
+        if let Ok(u) = Ulid::from_string(s) {
+            return Ok(Id(u, PhantomData));
+        }
+
+        // Fallback: if it's a numeric string (non-empty), hash it to a deterministic ULID
+        if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) {
+            use std::collections::hash_map::DefaultHasher;
+            use std::hash::{Hash, Hasher};
+
+            let mut hasher = DefaultHasher::new();
+            s.hash(&mut hasher);
+            let hash = hasher.finish();
+
+            // Create a ULID from the hash (using first 16 bytes of hash)
+            let mut bytes = [0u8; 16];
+            bytes[0..8].copy_from_slice(&hash.to_be_bytes());
+            // Fill remaining bytes with a fixed pattern for determinism
+            bytes[8..16].copy_from_slice(&0xFEDCBA9876543210u64.to_be_bytes());
+
+            let u = Ulid::from_bytes(bytes);
+            return Ok(Id(u, PhantomData));
+        }
+
+        Err(Error::ConfigParse(serde::de::Error::custom(
+            "invalid ULID or numeric ID".to_string(),
+        )))
     }
 }
 
@@ -153,6 +194,24 @@ mod tests {
         }
 
         let result: Result<Wrapper, _> = toml::from_str("id = \"not-a-ulid\"");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn deserialize_from_string_valid() {
+        let id = Id::<Tag>::deserialize_from_string("01ARZ3NDEKTSV4RRFFQ69G5FAV").unwrap();
+        assert_eq!(id.to_string(), "01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    }
+
+    #[test]
+    fn deserialize_from_string_invalid() {
+        let result = Id::<Tag>::deserialize_from_string("not-a-ulid");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn deserialize_from_string_empty_rejected() {
+        let result = Id::<Tag>::deserialize_from_string("");
         assert!(result.is_err());
     }
 }

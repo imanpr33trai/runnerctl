@@ -6,6 +6,7 @@ pub mod github;
 pub mod id;
 pub mod registry;
 pub mod ssh;
+pub mod tailscale;
 
 pub use config::Config;
 pub use domain::{Job, Repository, RepositoryListItem, Runner, RunnerState, Step, Workflow};
@@ -14,6 +15,7 @@ pub use id::Id;
 pub use registry::FleetRegistry;
 pub use runnerctl_error::{Error, Result};
 pub use ssh::SshProfile;
+pub use tailscale::{Peer, PeerId, PeerStatus, PeerTags, TransportType, parse_tailscale_status};
 
 #[cfg(test)]
 pub(crate) mod test_support {

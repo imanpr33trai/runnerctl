@@ -32,6 +32,9 @@ Landed module layout under `src/`:
 - `src/config.rs` — TOML configuration at `~/.config/runnerctl/config.toml`
   with `Config::load()` (missing file yields an empty config) and
   `Config::save()`.
+- `src/tailscale.rs` — Tailscale peer domain models (`Peer`, `PeerId`,
+  `PeerStatus`, `TransportType`, `PeerTags`) and JSON parsing via
+  `parse_tailscale_status` for `tailscale status --json` output.
 - `src/error.rs` — the single crate error type (`Error`, `Result`) used by all
   modules.
 

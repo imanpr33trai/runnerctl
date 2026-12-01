@@ -204,6 +204,12 @@ mod tests {
     }
 
     #[test]
+    fn deserialize_from_string_invalid() {
+        let result = Id::<Tag>::deserialize_from_string("not-a-ulid");
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn deserialize_from_string_empty_rejected() {
         let result = Id::<Tag>::deserialize_from_string("");
         assert!(result.is_err());

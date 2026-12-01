@@ -106,6 +106,15 @@ impl<T> Default for Id<T> {
     }
 }
 
+impl<T> std::str::FromStr for Id<T> {
+    type Err = ulid::DecodeError;
+
+    /// Parses the 26-character string form of a ULID.
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        Ulid::from_string(s).map(|u| Id(u, PhantomData))
+    }
+}
+
 impl<T> fmt::Display for Id<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
@@ -166,6 +175,14 @@ mod tests {
         let back: Wrapper = toml::from_str(&text).unwrap();
         assert_eq!(w.id, back.id);
         assert!(text.contains(&w.id.to_string()));
+    }
+
+    #[test]
+    fn from_str_parses_and_rejects() {
+        let id = Id::<Tag>::new();
+        let parsed: Id<Tag> = id.to_string().parse().unwrap();
+        assert_eq!(id, parsed);
+        assert!("not-a-ulid".parse::<Id<Tag>>().is_err());
     }
 
     #[test]

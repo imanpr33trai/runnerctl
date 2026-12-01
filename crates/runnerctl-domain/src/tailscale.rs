@@ -234,8 +234,8 @@ pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
     let mut peers = Vec::new();
     let now = Utc::now();
 
-    // Add Self peer if present
-    if let Some(raw) = status.self_peer {
+    // Helper to construct a Peer from RawPeer and classify its status
+    let make_peer = |raw: RawPeer| -> Result<Peer> {
         let id = PeerId::deserialize_from_string(&raw.id)
             .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
 
@@ -255,7 +255,7 @@ pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
             allowed_ips.push(addr);
         }
 
-        let peer = Peer {
+        let mut peer = Peer {
             id,
             hostname: raw.hostname,
             dns_name: raw.dns_name,
@@ -269,48 +269,23 @@ pub fn parse_tailscale_status(output: &str) -> Result<Vec<Peer>> {
             tags: raw.tags,
             created: raw.created,
             key_expiry: raw.key_expiry,
-            status: PeerStatus::classify(raw.online, raw.last_seen, now),
+            status: PeerStatus::Offline, // Placeholder, will be replaced
         };
+
+        // Compute status using the Peer method
+        peer.status = peer.classify_status(now);
+        Ok(peer)
+    };
+
+    // Add Self peer if present
+    if let Some(raw) = status.self_peer {
+        let peer = make_peer(raw)?;
         peers.push(peer);
     }
 
     // Add all peers
     for (_, raw) in status.peers {
-        let id = PeerId::deserialize_from_string(&raw.id)
-            .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
-
-        let mut addrs = Vec::new();
-        for addr_str in raw.addresses {
-            let addr = addr_str
-                .parse::<IpAddr>()
-                .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
-            addrs.push(addr);
-        }
-
-        let mut allowed_ips = Vec::new();
-        for addr_str in raw.allowed_ips {
-            let addr = addr_str
-                .parse::<IpNet>()
-                .map_err(|e| Error::ConfigParse(DeError::custom(e.to_string())))?;
-            allowed_ips.push(addr);
-        }
-
-        let peer = Peer {
-            id,
-            hostname: raw.hostname,
-            dns_name: raw.dns_name,
-            addresses: addrs,
-            allowed_ips,
-            transport: TransportType::Unknown,
-            online: raw.online,
-            last_seen: raw.last_seen,
-            user: raw.user,
-            os: raw.os,
-            tags: raw.tags,
-            created: raw.created,
-            key_expiry: raw.key_expiry,
-            status: PeerStatus::classify(raw.online, raw.last_seen, now),
-        };
+        let peer = make_peer(raw)?;
         peers.push(peer);
     }
 

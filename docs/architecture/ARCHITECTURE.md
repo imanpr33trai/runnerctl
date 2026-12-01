@@ -53,8 +53,7 @@ expected input paths.
 
 Unit tests in-module (`#[cfg(test)]`) plus a `compile_fail` doctest on
 `Id<T>` proving that a cross-type ID assignment does not compile; run with
-`cargo test --locked`. The crate currently has 10 unit tests and 1 doctest.
-All validation additionally goes through
+`cargo test --locked`. All validation additionally goes through
 `cargo fmt --all -- --check`, `cargo check --locked --all-targets`,
 `cargo clippy --locked --all-targets -- -D warnings`, and
 `cargo build --locked` via `factory/checks.sh`.

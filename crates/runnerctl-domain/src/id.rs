@@ -75,8 +75,8 @@ impl<T> Id<T> {
             return Ok(Id(u, PhantomData));
         }
 
-        // Fallback: if it's a numeric string, hash it to a deterministic ULID
-        if s.chars().all(|c| c.is_ascii_digit()) {
+        // Fallback: if it's a numeric string (non-empty), hash it to a deterministic ULID
+        if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) {
             use std::collections::hash_map::DefaultHasher;
             use std::hash::{Hash, Hasher};
 
@@ -204,8 +204,8 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_from_string_invalid() {
-        let result = Id::<Tag>::deserialize_from_string("not-a-ulid");
+    fn deserialize_from_string_empty_rejected() {
+        let result = Id::<Tag>::deserialize_from_string("");
         assert!(result.is_err());
     }
 }

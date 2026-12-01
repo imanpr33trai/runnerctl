@@ -155,8 +155,20 @@ pub struct Peer {
     #[serde(rename = "KeyExpiry", deserialize_with = "deserialize_rfc3339")]
     pub key_expiry: DateTime<Utc>,
     /// Computed status (Active, Idle, Online, Offline).
-    #[serde(skip)]
     pub status: PeerStatus,
+}
+
+impl Peer {
+    /// Classify the peer's status based on its `online` and `last_seen` fields
+    /// relative to the provided `now` timestamp.
+    ///
+    /// Returns:
+    /// - `Offline` if the peer is not online
+    /// - `Active` if online and last_seen < 5 minutes ago
+    /// - `Idle` if online and last_seen >= 5 minutes ago
+    pub fn classify_status(&self, now: DateTime<Utc>) -> PeerStatus {
+        PeerStatus::classify(self.online, self.last_seen, now)
+    }
 }
 
 fn deserialize_rfc3339<'de, D>(deserializer: D) -> Result<DateTime<Utc>, D::Error>
@@ -596,7 +608,7 @@ mod tests {
         let json = serde_json::to_string(&peer).unwrap();
         let parsed: Peer = serde_json::from_str(&json).unwrap();
 
-        // Compare all fields except status (which is skip_serializing)
+        // Compare all fields including status (now serialized/deserialized)
         assert_eq!(parsed.id, peer.id);
         assert_eq!(parsed.hostname, peer.hostname);
         assert_eq!(parsed.dns_name, peer.dns_name);
@@ -604,11 +616,71 @@ mod tests {
         assert_eq!(parsed.allowed_ips, peer.allowed_ips);
         assert_eq!(parsed.transport, peer.transport);
         assert_eq!(parsed.online, peer.online);
+        assert_eq!(parsed.last_seen, peer.last_seen);
         assert_eq!(parsed.user, peer.user);
         assert_eq!(parsed.os, peer.os);
         assert_eq!(parsed.tags, peer.tags);
         assert_eq!(parsed.created, peer.created);
         assert_eq!(parsed.key_expiry, peer.key_expiry);
+        assert_eq!(parsed.status, peer.status);
+    }
+
+    #[test]
+    fn peer_classify_status_method() {
+        let now = Utc::now();
+        let peer_online_recent = Peer {
+            id: PeerId::new(),
+            hostname: "test".to_string(),
+            dns_name: None,
+            addresses: vec![],
+            allowed_ips: vec![],
+            transport: TransportType::Unknown,
+            online: true,
+            last_seen: now - Duration::minutes(2),
+            user: "user".to_string(),
+            os: "linux".to_string(),
+            tags: PeerTags::new(),
+            created: Utc::now(),
+            key_expiry: Utc::now() + Duration::days(365),
+            status: PeerStatus::Offline, // Will be recomputed
+        };
+        let peer_online_old = Peer {
+            id: PeerId::new(),
+            hostname: "test".to_string(),
+            dns_name: None,
+            addresses: vec![],
+            allowed_ips: vec![],
+            transport: TransportType::Unknown,
+            online: true,
+            last_seen: now - Duration::minutes(10),
+            user: "user".to_string(),
+            os: "linux".to_string(),
+            tags: PeerTags::new(),
+            created: Utc::now(),
+            key_expiry: Utc::now() + Duration::days(365),
+            status: PeerStatus::Offline,
+        };
+        let peer_offline = Peer {
+            id: PeerId::new(),
+            hostname: "test".to_string(),
+            dns_name: None,
+            addresses: vec![],
+            allowed_ips: vec![],
+            transport: TransportType::Unknown,
+            online: false,
+            last_seen: now,
+            user: "user".to_string(),
+            os: "linux".to_string(),
+            tags: PeerTags::new(),
+            created: Utc::now(),
+            key_expiry: Utc::now() + Duration::days(365),
+            status: PeerStatus::Offline,
+        };
+
+        // Test classify_status method
+        assert_eq!(peer_online_recent.classify_status(now), PeerStatus::Active);
+        assert_eq!(peer_online_old.classify_status(now), PeerStatus::Idle);
+        assert_eq!(peer_offline.classify_status(now), PeerStatus::Offline);
     }
 
     #[test]

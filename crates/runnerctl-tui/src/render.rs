@@ -38,9 +38,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
         }
     }
 
-    let footer = Paragraph::new(Line::from(
-        " Tab: screen | Up/Down: select | Enter: details | Esc: back | r: reload | q: quit ",
-    ));
+    let footer = Paragraph::new(Line::from(format!(
+        " {} ",
+        app.footer_bindings().join(" | ")
+    )));
     frame.render_widget(footer, chunks[2]);
 }
 

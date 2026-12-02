@@ -224,6 +224,34 @@ impl App {
         }
     }
 
+    /// The key bindings advertised in the footer for the active screen and
+    /// detail state. `Tab` and `q` are always available.
+    pub fn footer_bindings(&self) -> Vec<&'static str> {
+        let mut bindings = vec!["Tab: screen", "q: quit"];
+        if self.detail.is_some() {
+            bindings.push("Esc: back");
+            return bindings;
+        }
+        match self.screen {
+            Screen::Overview => {}
+            Screen::Fleet => {
+                bindings.push("Up/Down: select");
+                bindings.push("Enter: details");
+                bindings.push("r: reload");
+            }
+            Screen::SshProfiles => {
+                bindings.push("Up/Down: select");
+                bindings.push("Enter: details");
+            }
+            Screen::Repos => {
+                if matches!(self.repos, ReposState::Loaded(_)) {
+                    bindings.push("Up/Down: select");
+                }
+            }
+        }
+        bindings
+    }
+
     /// Re-loads the fleet registry from disk (`r` on the fleet screen).
     pub fn reload_fleet(&mut self) {
         self.fleet = FleetRegistry::load()
@@ -425,6 +453,38 @@ mod tests {
         assert_eq!(
             app.auth,
             AuthState::Error("invalid GitHub token".to_string())
+        );
+    }
+
+    #[test]
+    fn footer_lists_only_active_bindings() {
+        let mut app = App::new(tx());
+        let overview = app.footer_bindings().join(" | ");
+        assert!(overview.contains("Tab: screen"));
+        assert!(overview.contains("q: quit"));
+        assert!(!overview.contains("Enter"));
+        assert!(!overview.contains("r: reload"));
+
+        app.screen = Screen::Fleet;
+        let fleet = app.footer_bindings().join(" | ");
+        assert!(fleet.contains("Up/Down: select"));
+        assert!(fleet.contains("Enter: details"));
+        assert!(fleet.contains("r: reload"));
+
+        app.detail = Some(Detail::Runner(0));
+        let detail = app.footer_bindings().join(" | ");
+        assert!(detail.contains("Esc: back"));
+        assert!(!detail.contains("Enter: details"));
+        assert!(!detail.contains("r: reload"));
+
+        app.detail = None;
+        app.screen = Screen::Repos;
+        assert!(!app.footer_bindings().join(" | ").contains("Up/Down"));
+        app.update(Action::ReposLoaded(Ok(vec![])));
+        assert!(
+            app.footer_bindings()
+                .join(" | ")
+                .contains("Up/Down: select")
         );
     }
 }

@@ -80,7 +80,7 @@ expected input paths.
 
 Unit tests in-module (`#[cfg(test)]`) plus a `compile_fail` doctest on
 `Id<T>` proving that a cross-type ID assignment does not compile; run with
-`cargo test --locked`. The workspace currently has 66 unit tests and 1
+`cargo test --locked`. The workspace currently has 67 unit tests and 1
 doctest. `GitHubClient`'s live HTTP behavior (request query/headers, 401
 mapping, other HTTP errors, end-to-end command output) is covered by the
 manual network checks documented in `TEST_REPORT.md`, because no mock HTTP

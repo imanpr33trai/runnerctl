@@ -92,7 +92,7 @@ fn draw_fleet(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         ],
     )
     .header(header)
-    .highlight_style(SELECTED)
+    .row_highlight_style(SELECTED)
     .highlight_symbol(">> ")
     .block(Block::bordered().title(" Fleet (r: reload, Enter: details) "));
     // A fresh TableState each frame makes the widget scroll so the selected
@@ -124,7 +124,7 @@ fn draw_profiles(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         ],
     )
     .header(header)
-    .highlight_style(SELECTED)
+    .row_highlight_style(SELECTED)
     .highlight_symbol(">> ")
     .block(Block::bordered().title(" SSH Profiles (Enter: details) "));
     let mut state =
@@ -172,7 +172,7 @@ fn draw_repos(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                 ],
             )
             .header(header)
-            .highlight_style(SELECTED)
+            .row_highlight_style(SELECTED)
             .highlight_symbol(">> ")
             .block(Block::bordered().title(" Repositories "));
             let mut state =

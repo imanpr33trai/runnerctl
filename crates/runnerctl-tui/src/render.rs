@@ -10,13 +10,19 @@ use runnerctl_domain::{Id, Runner};
 use crate::app::{App, AuthState, Detail, NOT_LOGGED_IN, ReposState, Screen, overview_counts};
 
 /// Style applied to the selected row of a list.
-const SELECTED: Style = Style::new().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD);
+const SELECTED: Style = Style::new()
+    .fg(Color::Black)
+    .bg(Color::Cyan)
+    .add_modifier(Modifier::BOLD);
 
 /// Draws the whole frame: header, the active screen's content, footer.
 pub fn draw(frame: &mut Frame, app: &App) {
-    let chunks =
-        Layout::vertical([Constraint::Length(3), Constraint::Min(0), Constraint::Length(1)])
-            .split(frame.area());
+    let chunks = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .split(frame.area());
 
     let header = Block::bordered().title(format!(" runnerctl — {} ", app.screen.title()));
     frame.render_widget(header, chunks[0]);
@@ -46,7 +52,11 @@ fn draw_overview(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         AuthState::NotLoggedIn => format!("auth: {NOT_LOGGED_IN}"),
         AuthState::Error(message) => format!("auth error: {message}"),
     };
-    let mut lines = vec![Line::from(auth), Line::from(""), Line::from("Runners by state:")];
+    let mut lines = vec![
+        Line::from(auth),
+        Line::from(""),
+        Line::from("Runners by state:"),
+    ];
     for (state, count) in overview_counts(&app.fleet) {
         lines.push(Line::from(format!("  {state}: {count}")));
     }
@@ -72,9 +82,17 @@ fn draw_fleet(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         }
         row
     });
-    let table = Table::new(rows, [Constraint::Length(30), Constraint::Length(20), Constraint::Length(14), Constraint::Min(10)])
-        .header(header)
-        .block(Block::bordered().title(" Fleet (r: reload, Enter: details) "));
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(30),
+            Constraint::Length(20),
+            Constraint::Length(14),
+            Constraint::Min(10),
+        ],
+    )
+    .header(header)
+    .block(Block::bordered().title(" Fleet (r: reload, Enter: details) "));
     frame.render_widget(table, area);
 }
 
@@ -94,9 +112,17 @@ fn draw_profiles(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         }
         row
     });
-    let table = Table::new(rows, [Constraint::Length(20), Constraint::Length(30), Constraint::Length(8), Constraint::Min(10)])
-        .header(header)
-        .block(Block::bordered().title(" SSH Profiles (Enter: details) "));
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(20),
+            Constraint::Length(30),
+            Constraint::Length(8),
+            Constraint::Min(10),
+        ],
+    )
+    .header(header)
+    .block(Block::bordered().title(" SSH Profiles (Enter: details) "));
     frame.render_widget(table, area);
 }
 
@@ -109,21 +135,35 @@ fn draw_repos(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         }
         ReposState::Error(message) => {
             let block = Block::bordered().title(" Repositories ");
-            frame.render_widget(Paragraph::new(format!("Error: {message}")).block(block), area);
+            frame.render_widget(
+                Paragraph::new(format!("Error: {message}")).block(block),
+                area,
+            );
         }
         ReposState::Loaded(repos) => {
             let header = Row::new(vec!["REPOSITORY", "VISIBILITY", "URL"])
                 .style(Style::new().add_modifier(Modifier::BOLD));
             let rows = repos.iter().enumerate().map(|(i, repo)| {
-                let mut row = Row::new(vec![repo.full_name(), repo.visibility.clone(), repo.url.clone()]);
+                let mut row = Row::new(vec![
+                    repo.full_name(),
+                    repo.visibility.clone(),
+                    repo.url.clone(),
+                ]);
                 if i == app.selection {
                     row = row.style(SELECTED);
                 }
                 row
             });
-            let table = Table::new(rows, [Constraint::Length(30), Constraint::Length(12), Constraint::Min(20)])
-                .header(header)
-                .block(Block::bordered().title(" Repositories "));
+            let table = Table::new(
+                rows,
+                [
+                    Constraint::Length(30),
+                    Constraint::Length(12),
+                    Constraint::Min(20),
+                ],
+            )
+            .header(header)
+            .block(Block::bordered().title(" Repositories "));
             frame.render_widget(table, area);
         }
     }
@@ -181,5 +221,7 @@ fn draw_detail(frame: &mut Frame, app: &App, detail: &Detail, area: ratatui::lay
 
 /// Formats an optional typed ID, using `-` when absent (like the CLI).
 fn opt_id<T>(id: &Option<Id<T>>) -> String {
-    id.as_ref().map(|i| i.to_string()).unwrap_or_else(|| "-".to_string())
+    id.as_ref()
+        .map(|i| i.to_string())
+        .unwrap_or_else(|| "-".to_string())
 }

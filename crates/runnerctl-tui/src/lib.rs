@@ -70,7 +70,9 @@ fn run_loop(
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend).map_err(Error::Io)?;
     loop {
-        terminal.draw(|frame| render::draw(frame, app)).map_err(Error::Io)?;
+        terminal
+            .draw(|frame| render::draw(frame, app))
+            .map_err(Error::Io)?;
         if event::poll(TICK).map_err(Error::Io)? {
             match event::read().map_err(Error::Io)? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => {

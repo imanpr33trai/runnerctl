@@ -110,13 +110,14 @@ pub struct App {
 }
 
 /// The "not logged in" hint, worded like the CLI's `require_token`.
-pub const NOT_LOGGED_IN: &str =
-    "not logged in: run `runnerctl github auth login <TOKEN>` first";
+pub const NOT_LOGGED_IN: &str = "not logged in: run `runnerctl github auth login <TOKEN>` first";
 
 impl App {
     /// Builds the app with the local data sources loaded from disk.
     pub fn new(tx: mpsc::Sender<AppEvent>) -> Self {
-        let fleet = FleetRegistry::load().map(|r| r.list().to_vec()).unwrap_or_default();
+        let fleet = FleetRegistry::load()
+            .map(|r| r.list().to_vec())
+            .unwrap_or_default();
         let profiles = Config::load()
             .map(|c| {
                 let mut profiles: Vec<SshProfile> = c.ssh_profiles.into_values().collect();
@@ -174,17 +175,22 @@ impl App {
                 self.selection = self.selection.saturating_sub(1);
             }
             Action::MoveDown => {
-                self.selection = self.selection.saturating_add(1).min(self.list_len().saturating_sub(1));
+                self.selection = self
+                    .selection
+                    .saturating_add(1)
+                    .min(self.list_len().saturating_sub(1));
             }
             Action::OpenDetail => {
                 if self.detail.is_none() {
                     match self.screen {
                         Screen::Fleet if !self.fleet.is_empty() => {
-                            self.detail = Some(Detail::Runner(self.selection.min(self.fleet.len() - 1)));
+                            self.detail =
+                                Some(Detail::Runner(self.selection.min(self.fleet.len() - 1)));
                         }
                         Screen::SshProfiles if !self.profiles.is_empty() => {
-                            self.detail =
-                                Some(Detail::SshProfile(self.selection.min(self.profiles.len() - 1)));
+                            self.detail = Some(Detail::SshProfile(
+                                self.selection.min(self.profiles.len() - 1),
+                            ));
                         }
                         _ => {}
                     }
@@ -220,7 +226,9 @@ impl App {
 
     /// Re-loads the fleet registry from disk (`r` on the fleet screen).
     pub fn reload_fleet(&mut self) {
-        self.fleet = FleetRegistry::load().map(|r| r.list().to_vec()).unwrap_or_default();
+        self.fleet = FleetRegistry::load()
+            .map(|r| r.list().to_vec())
+            .unwrap_or_default();
         self.selection = self.selection.min(self.fleet.len().saturating_sub(1));
     }
 
@@ -313,7 +321,12 @@ mod tests {
     async fn tab_cycles_all_screens_and_wraps() {
         let mut app = App::new(tx());
         assert_eq!(app.screen, Screen::Overview);
-        for expected in [Screen::Fleet, Screen::SshProfiles, Screen::Repos, Screen::Overview] {
+        for expected in [
+            Screen::Fleet,
+            Screen::SshProfiles,
+            Screen::Repos,
+            Screen::Overview,
+        ] {
             app.update(Action::NextScreen);
             assert_eq!(app.screen, expected);
         }
@@ -321,7 +334,8 @@ mod tests {
 
     #[test]
     fn selection_clamps_at_both_ends() {
-        let mut app = app_with_fleet(&[RunnerState::Ready, RunnerState::Running, RunnerState::Idle]);
+        let mut app =
+            app_with_fleet(&[RunnerState::Ready, RunnerState::Running, RunnerState::Idle]);
         app.screen = Screen::Fleet;
         app.update(Action::MoveUp);
         assert_eq!(app.selection, 0);
@@ -408,6 +422,9 @@ mod tests {
         app.update(Action::AuthChecked(Ok("octocat".to_string())));
         assert_eq!(app.auth, AuthState::Authenticated("octocat".to_string()));
         app.update(Action::AuthChecked(Err("invalid GitHub token".to_string())));
-        assert_eq!(app.auth, AuthState::Error("invalid GitHub token".to_string()));
+        assert_eq!(
+            app.auth,
+            AuthState::Error("invalid GitHub token".to_string())
+        );
     }
 }

@@ -55,6 +55,75 @@ enum GithubCommand {
     Auth(AuthArgs),
     /// Manage GitHub repositories.
     Repo(RepoCommand),
+    /// Inspect GitHub Actions workflow runs.
+    Run(RunArgs),
+    /// Inspect GitHub Actions jobs.
+    Job(JobArgs),
+}
+
+#[derive(Debug, Args)]
+struct RunArgs {
+    #[command(subcommand)]
+    command: RunCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum RunCommand {
+    /// List recent workflow runs of a repository.
+    List {
+        /// Repository in `owner/repo` form.
+        #[arg(value_parser = parse_owner_repo)]
+        repo: (String, String),
+        /// Maximum number of runs to fetch (default 10, capped at 100).
+        #[arg(long, default_value_t = 10)]
+        limit: u64,
+    },
+}
+
+#[derive(Debug, Args)]
+struct JobArgs {
+    #[command(subcommand)]
+    command: JobCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum JobCommand {
+    /// List the jobs of a workflow run.
+    List {
+        /// Repository in `owner/repo` form.
+        #[arg(value_parser = parse_owner_repo)]
+        repo: (String, String),
+        /// The workflow run ID.
+        run_id: u64,
+    },
+    /// Print the log of a job.
+    Log {
+        /// Repository in `owner/repo` form.
+        #[arg(value_parser = parse_owner_repo)]
+        repo: (String, String),
+        /// The job ID.
+        job_id: u64,
+    },
+}
+
+/// Parses an `owner/repo` argument: exactly two non-empty segments of
+/// `[A-Za-z0-9._-]` separated by a single `/`.
+fn parse_owner_repo(s: &str) -> std::result::Result<(String, String), String> {
+    let valid = |seg: &str| {
+        !seg.is_empty()
+            && seg
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    };
+    let mut parts = s.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(owner), Some(repo), None) if valid(owner) && valid(repo) => {
+            Ok((owner.to_string(), repo.to_string()))
+        }
+        _ => Err(format!(
+            "invalid repository '{s}': expected `owner/repo` with two non-empty segments of [A-Za-z0-9._-]"
+        )),
+    }
 }
 
 #[derive(Debug, Args)]
@@ -209,6 +278,8 @@ async fn run_github(command: GithubCommand) -> Result<()> {
     match command {
         GithubCommand::Auth(args) => run_auth(args.command).await,
         GithubCommand::Repo(command) => run_repo(command).await,
+        GithubCommand::Run(args) => run_run(args.command).await,
+        GithubCommand::Job(args) => run_job(args.command).await,
     }
 }
 
@@ -248,6 +319,18 @@ async fn run_auth(command: AuthCommand) -> Result<()> {
 async fn run_repo(command: RepoCommand) -> Result<()> {
     match command.command {
         RepoSubcommand::List => run_repo_list().await,
+    }
+}
+
+async fn run_run(command: RunCommand) -> Result<()> {
+    match command {
+        RunCommand::List { .. } => todo!("run list dispatch"),
+    }
+}
+
+async fn run_job(command: JobCommand) -> Result<()> {
+    match command {
+        JobCommand::List { .. } | JobCommand::Log { .. } => todo!("job dispatch"),
     }
 }
 

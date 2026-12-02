@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Paragraph, Row, Table};
+use ratatui::widgets::{Block, Paragraph, Row, Table, TableState, Wrap};
 use runnerctl_domain::{Id, Runner};
 
 use crate::app::{App, AuthState, Detail, NOT_LOGGED_IN, ReposState, Screen, overview_counts};
@@ -64,24 +64,23 @@ fn draw_overview(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     lines.push(Line::from(""));
     lines.push(Line::from(format!("SSH profiles: {}", app.profiles.len())));
     let block = Block::bordered().title(" Overview ");
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    frame.render_widget(
+        Paragraph::new(lines).block(block).wrap(Wrap { trim: true }),
+        area,
+    );
 }
 
 /// The Fleet screen: a table of runners with the selected row highlighted.
 fn draw_fleet(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let header = Row::new(vec!["ID", "LABEL", "STATE", "PROFILE"])
         .style(Style::new().add_modifier(Modifier::BOLD));
-    let rows = app.fleet.iter().enumerate().map(|(i, runner)| {
-        let mut row = Row::new(vec![
+    let rows = app.fleet.iter().map(|runner| {
+        Row::new(vec![
             runner.id.to_string(),
             runner.label.clone(),
             runner.state.to_string(),
             runner.profile.clone(),
-        ]);
-        if i == app.selection {
-            row = row.style(SELECTED);
-        }
-        row
+        ])
     });
     let table = Table::new(
         rows,
@@ -93,25 +92,27 @@ fn draw_fleet(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         ],
     )
     .header(header)
+    .highlight_style(SELECTED)
+    .highlight_symbol(">> ")
     .block(Block::bordered().title(" Fleet (r: reload, Enter: details) "));
-    frame.render_widget(table, area);
+    // A fresh TableState each frame makes the widget scroll so the selected
+    // row stays visible, including after a terminal resize.
+    let mut state =
+        TableState::default().with_selected((!app.fleet.is_empty()).then_some(app.selection));
+    frame.render_stateful_widget(table, area, &mut state);
 }
 
 /// The SSH profiles screen: a table of profiles with the selected row highlighted.
 fn draw_profiles(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let header = Row::new(vec!["LABEL", "HOST", "PORT", "USER"])
         .style(Style::new().add_modifier(Modifier::BOLD));
-    let rows = app.profiles.iter().enumerate().map(|(i, profile)| {
-        let mut row = Row::new(vec![
+    let rows = app.profiles.iter().map(|profile| {
+        Row::new(vec![
             profile.label.clone(),
             profile.host.clone(),
             profile.port.to_string(),
             profile.user.clone().unwrap_or_else(|| "-".to_string()),
-        ]);
-        if i == app.selection {
-            row = row.style(SELECTED);
-        }
-        row
+        ])
     });
     let table = Table::new(
         rows,
@@ -123,8 +124,12 @@ fn draw_profiles(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         ],
     )
     .header(header)
+    .highlight_style(SELECTED)
+    .highlight_symbol(">> ")
     .block(Block::bordered().title(" SSH Profiles (Enter: details) "));
-    frame.render_widget(table, area);
+    let mut state =
+        TableState::default().with_selected((!app.profiles.is_empty()).then_some(app.selection));
+    frame.render_stateful_widget(table, area, &mut state);
 }
 
 /// The Repositories screen: loading, error or the loaded table.
@@ -132,28 +137,31 @@ fn draw_repos(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     match &app.repos {
         ReposState::Loading => {
             let block = Block::bordered().title(" Repositories ");
-            frame.render_widget(Paragraph::new("Loading repositories…").block(block), area);
+            frame.render_widget(
+                Paragraph::new("Loading repositories…")
+                    .block(block)
+                    .wrap(Wrap { trim: true }),
+                area,
+            );
         }
         ReposState::Error(message) => {
             let block = Block::bordered().title(" Repositories ");
             frame.render_widget(
-                Paragraph::new(format!("Error: {message}")).block(block),
+                Paragraph::new(format!("Error: {message}"))
+                    .block(block)
+                    .wrap(Wrap { trim: true }),
                 area,
             );
         }
         ReposState::Loaded(repos) => {
             let header = Row::new(vec!["REPOSITORY", "VISIBILITY", "URL"])
                 .style(Style::new().add_modifier(Modifier::BOLD));
-            let rows = repos.iter().enumerate().map(|(i, repo)| {
-                let mut row = Row::new(vec![
+            let rows = repos.iter().map(|repo| {
+                Row::new(vec![
                     repo.full_name(),
                     repo.visibility.clone(),
                     repo.url.clone(),
-                ]);
-                if i == app.selection {
-                    row = row.style(SELECTED);
-                }
-                row
+                ])
             });
             let table = Table::new(
                 rows,
@@ -164,8 +172,12 @@ fn draw_repos(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                 ],
             )
             .header(header)
+            .highlight_style(SELECTED)
+            .highlight_symbol(">> ")
             .block(Block::bordered().title(" Repositories "));
-            frame.render_widget(table, area);
+            let mut state =
+                TableState::default().with_selected((!repos.is_empty()).then_some(app.selection));
+            frame.render_stateful_widget(table, area, &mut state);
         }
     }
 }
@@ -217,7 +229,10 @@ fn draw_detail(frame: &mut Frame, app: &App, detail: &Detail, area: ratatui::lay
     };
     let lines = lines.into_iter().map(Line::from).collect::<Vec<_>>();
     let block = Block::bordered().title(title);
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    frame.render_widget(
+        Paragraph::new(lines).block(block).wrap(Wrap { trim: true }),
+        area,
+    );
 }
 
 /// Formats an optional typed ID, using `-` when absent (like the CLI).

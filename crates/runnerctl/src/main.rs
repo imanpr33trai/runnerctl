@@ -21,11 +21,15 @@ fn run() -> runnerctl_error::Result<()> {
     } else {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))
     };
-    tracing_subscriber::fmt()
-        .json()
-        .with_writer(std::io::stderr)
-        .with_env_filter(filter)
-        .init();
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting runnerctl");
+    // The TUI owns the terminal; JSON logs on stderr would corrupt the
+    // alternate screen, so the subscriber is skipped for `tui` only.
+    if !cli.is_tui() {
+        tracing_subscriber::fmt()
+            .json()
+            .with_writer(std::io::stderr)
+            .with_env_filter(filter)
+            .init();
+        tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting runnerctl");
+    }
     runnerctl_cli::run_cli(cli)
 }

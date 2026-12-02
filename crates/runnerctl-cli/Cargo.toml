@@ -8,6 +8,7 @@ clap = { workspace = true }
 toml = { workspace = true }
 runnerctl-domain = { workspace = true }
 runnerctl-error = { workspace = true }
+runnerctl-tui = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 

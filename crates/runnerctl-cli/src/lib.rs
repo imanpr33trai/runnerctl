@@ -24,6 +24,11 @@ impl Cli {
     pub fn quiet(&self) -> bool {
         self.quiet
     }
+
+    /// Whether the parsed subcommand is the interactive TUI.
+    pub fn is_tui(&self) -> bool {
+        matches!(self.command, Command::Tui)
+    }
 }
 
 /// Parses the process arguments.
@@ -41,6 +46,8 @@ enum Command {
     Fleet(FleetArgs),
     /// Manage SSH connection profiles.
     Ssh(SshArgs),
+    /// Launch the interactive terminal UI.
+    Tui,
 }
 
 #[derive(Debug, Args)]
@@ -202,6 +209,11 @@ pub fn run_cli(cli: Cli) -> Result<()> {
         }
         Command::Fleet(args) => run_fleet(args.command),
         Command::Ssh(args) => run_ssh(args.command),
+        Command::Tui => {
+            let runtime =
+                tokio::runtime::Runtime::new().context("failed to start the async runtime")?;
+            runtime.block_on(runnerctl_tui::run())
+        }
     }
 }
 
@@ -487,6 +499,13 @@ fn print_runner_details(runner: &Runner) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_tui() {
+        let cli = Cli::try_parse_from(["runnerctl", "tui"]).unwrap();
+        assert!(matches!(cli.command, Command::Tui));
+        assert!(cli.is_tui());
+    }
 
     #[test]
     fn parses_fleet_list() {

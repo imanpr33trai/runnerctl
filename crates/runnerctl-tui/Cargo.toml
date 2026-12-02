@@ -1,0 +1,15 @@
+[package]
+name = "runnerctl-tui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+runnerctl-domain = { workspace = true }
+runnerctl-error = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+ratatui = { workspace = true }
+crossterm = { workspace = true }
+
+[lints]
+workspace = true

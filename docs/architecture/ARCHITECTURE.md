@@ -19,7 +19,7 @@ and the conventions in `AGENTS.md`.
 
 ## Layout
 
-Four crates under `crates/`:
+Five crates under `crates/`:
 
 - `crates/runnerctl/` — the `runnerctl` binary; `src/main.rs` loads the
   config, initializes the JSON `tracing` subscriber (controlled by
@@ -31,7 +31,8 @@ Four crates under `crates/`:
   and `repo list`, executed on a `tokio` runtime; the `ssh` group with
   `ssh profile add|list|show|remove` for managing SSH connection profiles,
   executed synchronously; the `fleet` group with `fleet create|list|inspect`
-  for managing runner fleets.
+  for managing runner fleets; the `tui` subcommand, run on a `tokio`
+  runtime, launches the interactive terminal UI.
 - `crates/runnerctl-domain/` — core types and configuration:
   - `src/lib.rs` — library root exposing the public modules and re-exporting
     the key types.
@@ -60,6 +61,13 @@ Four crates under `crates/`:
     `parse_tailscale_status` for `tailscale status --json` output.
 - `crates/runnerctl-error/` — the shared error type (`Error`, `Result`,
   `Context` trait) used by all crates.
+- `crates/runnerctl-tui/` — the interactive terminal UI behind
+  `runnerctl tui` (ratatui + crossterm): an app shell (raw mode, alternate
+  screen, render loop dispatching every key to a central `Action` enum,
+  terminal restore on quit/error/panic) and four screens — Overview, Fleet
+  with runner details, SSH profiles with details, and Repositories, whose
+  GitHub fetch runs in a spawned tokio task reporting through an mpsc
+  channel so nothing blocks the render thread.
 
 ## Error handling
 
@@ -72,7 +80,7 @@ expected input paths.
 
 Unit tests in-module (`#[cfg(test)]`) plus a `compile_fail` doctest on
 `Id<T>` proving that a cross-type ID assignment does not compile; run with
-`cargo test --locked`. The workspace currently has 57 unit tests and 1
+`cargo test --locked`. The workspace currently has 67 unit tests and 1
 doctest. `GitHubClient`'s live HTTP behavior (request query/headers, 401
 mapping, other HTTP errors, end-to-end command output) is covered by the
 manual network checks documented in `TEST_REPORT.md`, because no mock HTTP

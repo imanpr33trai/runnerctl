@@ -309,8 +309,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn tab_cycles_all_screens_and_wraps() {
+    #[tokio::test]
+    async fn tab_cycles_all_screens_and_wraps() {
         let mut app = App::new(tx());
         assert_eq!(app.screen, Screen::Overview);
         for expected in [Screen::Fleet, Screen::SshProfiles, Screen::Repos, Screen::Overview] {

@@ -106,7 +106,3 @@ fn key_to_action(key: KeyEvent) -> Option<Action> {
         _ => None,
     }
 }
-
-// Keep `Write` in scope for the queue!/execute! macros above.
-#[allow(unused_imports)]
-use std::io::Write as _;

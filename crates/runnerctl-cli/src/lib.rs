@@ -5,6 +5,7 @@ use runnerctl_domain::{
     Config, FleetRegistry, GitHubClient, Id, Repository, Runner, SshProfile, Workflow,
 };
 use runnerctl_error::{Context, Error, Result};
+use runnerctl_store::Store;
 
 pub use runnerctl_domain;
 
@@ -187,6 +188,12 @@ enum FleetCommand {
         /// The ULID of the runner.
         id: Id<Runner>,
     },
+    /// List the append-only fleet event log (oldest first).
+    Events {
+        /// Only list events for this runner ULID.
+        #[arg(long)]
+        runner: Option<Id<Runner>>,
+    },
 }
 
 /// Parse process arguments and run the requested subcommand.
@@ -345,6 +352,46 @@ fn run_fleet(command: FleetCommand) -> Result<()> {
             println!("TOML:");
             let text = toml::to_string_pretty(runner).map_err(Error::RegistryWrite)?;
             println!("{text}");
+            Ok(())
+        }
+        FleetCommand::Events { runner } => {
+            let store = Store::open(&Store::default_path()?)?;
+            let events = store.list_events(runner.as_ref().map(Id::to_string).as_deref())?;
+            if events.is_empty() {
+                println!("No events recorded.");
+                return Ok(());
+            }
+            let header = ["TIME", "KIND", "RUNNER", "DETAIL"];
+            let rows: Vec<[String; 4]> = events
+                .iter()
+                .map(|event| {
+                    [
+                        event.timestamp.clone(),
+                        event.kind.clone(),
+                        event.runner_id.clone().unwrap_or_else(|| "-".to_string()),
+                        event.detail.clone(),
+                    ]
+                })
+                .collect();
+            let mut widths = header.map(str::len);
+            for row in &rows {
+                for (i, cell) in row.iter().enumerate() {
+                    widths[i] = widths[i].max(cell.len());
+                }
+            }
+            let print_row = |cells: &[String; 4]| {
+                let line = cells
+                    .iter()
+                    .enumerate()
+                    .map(|(i, cell)| format!("{cell:<w$}", w = widths[i]))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                println!("{line}");
+            };
+            print_row(&header.map(str::to_string));
+            for row in &rows {
+                print_row(row);
+            }
             Ok(())
         }
     }

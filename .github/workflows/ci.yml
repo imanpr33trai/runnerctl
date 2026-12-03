@@ -1,32 +1,79 @@
+# CI for the Singh integration branch.
+#
+# Security and reliability posture:
+# - Least-privilege permissions: the top-level `permissions:` block grants the
+#   GITHUB_TOKEN only `contents: read`, so untrusted pull-request code gets no
+#   write access and no secrets.
+# - Immutable SHA pinning policy: every third-party action is pinned to a full
+#   40-char commit SHA (the tag/branch it resolves to is noted in a comment).
+#   Upgrade an action by bumping the SHA together with the comment, never by
+#   floating a mutable tag.
+# - Per-PR concurrency cancellation: superseded pull-request runs cancel each
+#   other (cancel-in-progress: true on `pull_request` events only — for PRs
+#   github.ref is refs/pull/<number>/merge, so each PR gets its own group);
+#   runs on push to Singh and on release tags (`v*`) are never cancelled.
+
 name: CI
 
 on:
   push:
     branches: [Singh]
+    tags: ['v*']
   pull_request:
     branches: [Singh]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # cancel-in-progress: true for pull requests only; push-to-Singh and tag runs
+  # keep running.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # v7.0.1 (node24-based; v4 runs on node20 and is deprecated)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # stable branch HEAD
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           key: cargo-checks-${{ hashFiles('**/Cargo.lock') }}
       - name: Run quality gates
         run: bash factory/checks.sh
+      - name: Diagnose gate failure
+        if: failure()
+        run: |
+          echo "Quality gates failed - the failing command is 'bash factory/checks.sh' (the step above)."
+          echo "If the error is a lockfile error (Cargo.lock out of date / --locked), refresh it with:"
+          echo "  cargo update --workspace"
+          echo "then commit the refreshed Cargo.lock."
 
   build-release:
+    needs: [checks]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      # v7.0.1 (node24-based; v4 runs on node20 and is deprecated)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # stable branch HEAD
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+      # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           key: cargo-release-${{ hashFiles('**/Cargo.lock') }}
       - name: Build release
-        run: cargo build --release --locked
+        run: cargo build --locked --workspace --release
+      - name: Diagnose release failure
+        if: failure()
+        run: |
+          echo "Release build failed - the failing command is 'cargo build --locked --workspace --release' (the step above)."
+          echo "If the error is a lockfile error (Cargo.lock out of date / --locked), refresh it with:"
+          echo "  cargo update --workspace"
+          echo "then commit the refreshed Cargo.lock."

@@ -53,12 +53,21 @@ Five crates under `crates/`:
   - `src/ssh.rs` — SSH connection profiles (`SshProfile`) with fields
     `label`, `host`, `port`, `user`, `identity_file`, `known_hosts_file`,
     `extra_args`; persisted in `Config::ssh_profiles` map keyed by label.
-  - `src/registry.rs` — file-backed fleet registry (`FleetRegistry`) at
-    `~/.config/runnerctl/fleet.toml` with `Runner` lifecycle
+  - `src/registry.rs` — SQLite-backed fleet registry (`FleetRegistry`) at
+    `~/.local/share/runnerctl/runnerctl.db` (via `runnerctl-store`, with a
+    one-time import of a legacy `~/.config/runnerctl/fleet.toml`) with
+    `Runner` lifecycle
     (`Requested`→`Provisioning`→`Ready`/`Failed`→`Running`/`Idle`→`Terminated`).
   - `src/tailscale.rs` — Tailscale peer domain models (`Peer`, `PeerId`,
     `PeerStatus`, `TransportType`, `PeerTags`) and JSON parsing via
     `parse_tailscale_status` for `tailscale status --json` output.
+- `crates/runnerctl-store/` — the SQLite storage layer (`Store`) built on
+  rusqlite (bundled): a versioned-migration database at
+  `~/.local/share/runnerctl/runnerctl.db` opened with `foreign_keys = ON` and
+  an integrity check; holds the runner rows, an append-only event log
+  (`events`, surfaced by `fleet events`) and a `meta` key/value table, plus
+  the crash-safe one-time import of the legacy `fleet.toml` registry (renamed
+  to `fleet.toml.imported` after a successful import).
 - `crates/runnerctl-error/` — the shared error type (`Error`, `Result`,
   `Context` trait) used by all crates.
 - `crates/runnerctl-tui/` — the interactive terminal UI behind

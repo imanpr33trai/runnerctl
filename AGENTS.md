@@ -9,7 +9,8 @@ The repo is a Cargo workspace (`members = ["crates/*"]`, resolver 2):
 - `crates/runnerctl/` — the `runnerctl` binary; `main()` parses the CLI, initializes the JSON `tracing` subscriber (controlled by `RUST_LOG`; the global `--quiet`/`-q` flag forces level `error`) and delegates to `runnerctl_cli`.
 - `crates/runnerctl-cli/` — `clap` command parsing and the `run()` entry point.
 - `crates/runnerctl-tui/` — the interactive terminal UI behind `runnerctl tui` (ratatui + crossterm): app shell with a central `Action` dispatch plus the Overview, Fleet, SSH profiles and Repositories screens; GitHub data loads in tokio tasks off the render thread.
-- `crates/runnerctl-domain/` — core domain types (`Runner`, `Job`, `Repository`) plus the file-backed fleet registry: `FleetRegistry` in `src/registry.rs`, persisted at `~/.config/runnerctl/fleet.toml`, loaded on startup and saved on every mutation (same pattern as `Config`).
+- `crates/runnerctl-domain/` — core domain types (`Runner`, `Job`, `Repository`) plus the SQLite-backed fleet registry: `FleetRegistry` in `src/registry.rs`, persisted via `runnerctl-store` at `~/.local/share/runnerctl/runnerctl.db` (with a one-time import of a legacy `~/.config/runnerctl/fleet.toml`), loaded on startup and written on every mutation (same pattern as `Config`).
+- `crates/runnerctl-store/` — the SQLite storage layer (rusqlite, bundled): `Store` in `src/lib.rs`, a versioned-migration database with `foreign_keys`, integrity checks and transactions; holds the runner rows, an append-only event log (`fleet events`) and the legacy-import flag.
 - `crates/runnerctl-error/` — `Error` enum, `Result` alias, `Context` trait.
 
 Shared dependency versions live in `[workspace.dependencies]` at the root.

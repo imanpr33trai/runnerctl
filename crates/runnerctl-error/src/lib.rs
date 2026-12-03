@@ -39,6 +39,9 @@ pub enum Error {
     /// A storage (SQLite) error.
     #[error("store error: {0}")]
     Store(#[from] runnerctl_store::StoreError),
+    /// An entity was requested but does not exist.
+    #[error("{0}")]
+    NotFound(String),
     /// An error with additional context attached.
     #[error("{context}: {source}")]
     Context {
@@ -47,6 +50,41 @@ pub enum Error {
         /// The underlying error.
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+}
+
+impl Error {
+    /// The process exit code for this error class.
+    ///
+    /// The table is pinned (see `docs/architecture/ARCHITECTURE.md`):
+    /// 2 stays clap's own usage code, 10 config, 11 registry/storage,
+    /// 12 not-found, and 1 the general fallback.
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            Error::ConfigIo(_) | Error::ConfigParse(_) | Error::ConfigWrite(_) | Error::Dirs => 10,
+            Error::RegistryIo(_)
+            | Error::RegistryParse(_)
+            | Error::RegistryWrite(_)
+            | Error::Store(_) => 11,
+            Error::NotFound(_) => 12,
+            Error::Io(_) | Error::Cli(_) | Error::Context { .. } => 1,
+        }
+    }
+
+    /// The machine-readable class name for this error, as emitted in the
+    /// `--json` error object's `code` field.
+    pub fn class(&self) -> &'static str {
+        match self {
+            Error::ConfigIo(_) | Error::ConfigParse(_) | Error::ConfigWrite(_) | Error::Dirs => {
+                "config"
+            }
+            Error::RegistryIo(_)
+            | Error::RegistryParse(_)
+            | Error::RegistryWrite(_)
+            | Error::Store(_) => "registry",
+            Error::NotFound(_) => "not_found",
+            Error::Io(_) | Error::Cli(_) | Error::Context { .. } => "general",
+        }
+    }
 }
 
 /// Extension trait for attaching context to errors.
@@ -64,5 +102,54 @@ where
             context: msg.to_string(),
             source: Box::new(source),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_code_and_class_per_class() {
+        assert_eq!(Error::Io(std::io::Error::other("x")).exit_code(), 1);
+        assert_eq!(Error::Cli("x".to_string()).exit_code(), 1);
+        assert_eq!(
+            Error::Context {
+                context: "x".to_string(),
+                source: std::io::Error::other("y").into(),
+            }
+            .exit_code(),
+            1
+        );
+        assert_eq!(Error::Cli("x".to_string()).class(), "general");
+
+        assert_eq!(Error::Dirs.exit_code(), 10);
+        assert_eq!(
+            Error::ConfigParse("bad".parse::<toml::Table>().unwrap_err()).exit_code(),
+            10
+        );
+        assert_eq!(Error::Dirs.class(), "config");
+
+        assert_eq!(
+            Error::Store(runnerctl_store::StoreError::Dirs).exit_code(),
+            11
+        );
+        assert_eq!(
+            Error::Store(runnerctl_store::StoreError::Dirs).class(),
+            "registry"
+        );
+
+        assert_eq!(
+            Error::NotFound("runner not found: x".to_string()).exit_code(),
+            12
+        );
+        assert_eq!(
+            Error::NotFound("runner not found: x".to_string()).class(),
+            "not_found"
+        );
+        assert_eq!(
+            Error::NotFound("runner not found: x".to_string()).to_string(),
+            "runner not found: x"
+        );
     }
 }

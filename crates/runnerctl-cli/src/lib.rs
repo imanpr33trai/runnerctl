@@ -880,9 +880,13 @@ fn validate_config_file(path: &std::path::Path) -> Result<bool> {
     match std::fs::read_to_string(path) {
         Ok(text) => {
             if let Err(err) = toml::from_str::<Config>(&text) {
+                // `message()` only, never the raw `Display`: the parser's
+                // error echoes the offending source line, which can carry a
+                // secret such as the GitHub token.
                 return Err(Error::ConfigIo(std::io::Error::other(format!(
-                    "{} does not parse: {err}",
-                    path.display()
+                    "{} does not parse: {}",
+                    path.display(),
+                    err.message()
                 ))));
             }
             Ok(true)
@@ -963,9 +967,12 @@ fn check_config_file() -> DoctorCheck {
     match std::fs::read_to_string(&path) {
         Ok(text) => match toml::from_str::<Config>(&text) {
             Ok(_) => DoctorCheck::ok("config_file", path.display().to_string()),
+            // `message()` only, never the raw `Display`: the parser's error
+            // echoes the offending source line, which can carry a secret such
+            // as the GitHub token.
             Err(err) => DoctorCheck::fail(
                 "config_file",
-                format!("{} does not parse: {err}", path.display()),
+                format!("{} does not parse: {}", path.display(), err.message()),
             ),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => DoctorCheck::fail(
@@ -1725,6 +1732,41 @@ mod tests {
 
         std::fs::write(&path, "").unwrap();
         assert!(validate_config_file(&path).unwrap());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn broken_config_on_token_line_never_echoes_the_token() {
+        let _guard = env_lock().lock().unwrap();
+        let dir = temp_home("token-leak");
+        set_config_home(&dir);
+        // Unterminated string: the parse error's span covers the token line,
+        // so a raw `toml::de::Error` Display would echo the token value.
+        write_config("github_token = \"ghp_SECRETTOKEN123");
+        let path = Config::path().unwrap();
+
+        // Doctor's config_file detail names the file and problem, not the line.
+        let check = check_config_file();
+        assert_eq!(check.status, "fail");
+        assert!(
+            check.detail.contains(&path.display().to_string()),
+            "{}",
+            check.detail
+        );
+        assert!(!check.detail.contains("SECRETTOKEN123"), "{}", check.detail);
+
+        // `config validate`'s error message (Error::ConfigIo path).
+        let err = validate_config_file(&path).unwrap_err().to_string();
+        assert!(err.contains("does not parse"), "{err}");
+        assert!(!err.contains("SECRETTOKEN123"), "{err}");
+
+        // `Config::load()`'s error Display (the `--json` error object, `config
+        // show`'s stderr and doctor's "config could not be loaded" details all
+        // render it).
+        let err = Config::load().unwrap_err().to_string();
+        assert!(err.starts_with("config parse error:"), "{err}");
+        assert!(!err.contains("SECRETTOKEN123"), "{err}");
 
         std::fs::remove_dir_all(&dir).ok();
     }

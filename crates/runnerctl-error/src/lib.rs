@@ -19,7 +19,11 @@ pub enum Error {
     #[error("config i/o error: {0}")]
     ConfigIo(std::io::Error),
     /// A configuration parse error.
-    #[error("config parse error: {0}")]
+    ///
+    /// Only the parser's message is shown (`toml::de::Error`'s full `Display`
+    /// echoes the offending source line, which can carry a secret such as the
+    /// GitHub token).
+    #[error("config parse error: {}", .0.message())]
     ConfigParse(toml::de::Error),
     /// A configuration write error.
     #[error("config write error: {0}")]

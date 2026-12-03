@@ -35,6 +35,8 @@ cargo build --locked
 
 `factory/checks.sh` runs all of them. Keep checks non-interactive and never rewrite files in a check: no `cargo fmt` without `--check`, no snapshot updates.
 
+`.github/workflows/release.yml` (separate from `ci.yml`) builds and publishes multi-platform releases on `v*` tag pushes; manual `workflow_dispatch` runs are a non-publishing dry-run. Workflow YAML is syntax-checked by `crates/runnerctl/tests/workflow_yaml.rs` under `cargo test`, so a malformed workflow file fails the factory gate.
+
 ## Software factory
 
 `/factory run` builds every open GitHub issue labeled `factory` through intake → spec → build → gate → review → approve, one PR per issue. State is in `factory/jobs/` (gitignored); `factory/bin/job` is its only writer. Checks: `factory/checks.sh`. Dashboard: `cd factory && python3 -m http.server`, then open http://localhost:8000/dashboard.html.

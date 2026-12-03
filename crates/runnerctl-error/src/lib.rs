@@ -36,6 +36,9 @@ pub enum Error {
     /// Config directory not available.
     #[error("config directory not available")]
     Dirs,
+    /// A storage (SQLite) error.
+    #[error("store error: {0}")]
+    Store(#[from] runnerctl_store::StoreError),
     /// An error with additional context attached.
     #[error("{context}: {source}")]
     Context {

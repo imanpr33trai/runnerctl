@@ -1,0 +1,17 @@
+# cargo-deny configuration: CI (dependency-security job) runs the advisories
+# check against this file, so RustSec vulnerabilities fail the build.
+# https://embarkstudios.github.io/cargo-deny/
+version = 2
+
+[advisories]
+vulnerability = "deny"
+# unmaintained and yanked keep their "warn" defaults
+
+[licenses]
+enabled = false
+
+[bans]
+enabled = false
+
+[sources]
+enabled = false

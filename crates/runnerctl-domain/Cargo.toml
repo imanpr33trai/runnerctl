@@ -16,6 +16,7 @@ reqwest = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 runnerctl-error = { workspace = true }
+runnerctl-store = { workspace = true }
 
 [lints]
 workspace = true

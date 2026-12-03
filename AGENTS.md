@@ -43,4 +43,4 @@ Each job works in its own git worktree, a full checkout of the repo at `.worktre
 
 ## Documentation
 
-Project discovery, requirements, architecture and tracking docs live in the `docs/` tree and the repo root: `docs/PROJECT_DISCOVERY.md`, `docs/REQUIREMENTS.md`, `docs/architecture/ARCHITECTURE.md`, `docs/decisions/DECISIONS.md`, `IMPLEMENTATION_PLAN.md`, `IMPLEMENTATION_PROGRESS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`.
+Project discovery, requirements, architecture and tracking docs live in the `docs/` tree and the repo root: `docs/PROJECT_DISCOVERY.md`, `docs/REQUIREMENTS.md`, `docs/architecture/ARCHITECTURE.md`, `docs/decisions/DECISIONS.md`, `IMPLEMENTATION_PLAN.md`, `IMPLEMENTATION_PROGRESS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`, `FINAL_IMPLEMENTATION_REPORT.md`.

@@ -51,7 +51,12 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       is-tag: ${{ steps.resolve.outputs.is-tag }}
     steps:
+      # Full history (and tags) so release notes can be generated locally
+      # with git log — the generate-notes REST endpoint requires
+      # contents: write, which this read-only job must not hold.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve and guard version
         id: resolve
@@ -85,7 +90,6 @@ jobs:
 
       - name: Prepare release notes
         env:
-          GH_TOKEN: ${{ github.token }}
           IS_TAG: ${{ steps.resolve.outputs.is-tag }}
           TAG: ${{ steps.resolve.outputs.tag }}
         run: |
@@ -96,8 +100,17 @@ jobs:
               echo "Using curated notes from ${curated}"
               notes="$(cat "${curated}")"
             else
-              echo "No curated notes at ${curated}; generating notes from commits and merged PRs"
-              notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="${TAG}" --jq .body)"
+              echo "No curated notes at ${curated}; generating notes from the commit history"
+              # Nearest ancestor tag if one exists, else the whole history.
+              # Merge-commit subjects carry their PR numbers and titles.
+              if prev="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null)"; then
+                range="${prev}..${TAG}"
+                echo "Changes since ${prev}"
+              else
+                range="${TAG}"
+                echo "First tagged release; listing all commits"
+              fi
+              notes="$(git log --no-decorate --pretty=format:'- %h %s' "${range}")"
             fi
           else
             notes="Dry-run build produced by a manual workflow_dispatch run; no release notes."

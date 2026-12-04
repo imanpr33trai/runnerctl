@@ -103,7 +103,9 @@ together if job names ever change.
 1. **`version`** — extracts the workspace version from the root `Cargo.toml`,
    requires the tag to match `^v[0-9]+\.[0-9]+\.[0-9]+$` and to equal the
    workspace version exactly, and prepares release notes (curated
-   `.github/releases/<tag>.md` if present, otherwise generated from commits
+   `.github/releases/<tag>.md` if present, otherwise generated locally from
+   the commit history since the previous tag (the generate-notes REST
+   endpoint needs `contents: write`, which this read-only job must not hold)
    and merged PRs).
 2. **`gates`** — `factory/checks.sh` quality gates.
 3. **`build`** — one native job per target: `x86_64-unknown-linux-gnu`
@@ -197,6 +199,12 @@ Findings at commit `4df3b4` (merge of PR #40), run
    SHA-pinned actions in ci.yml, Dependabot config, `--locked` everywhere,
    concurrency cancellation, retry logic on `cargo audit`, and the
    Linux/Windows-only release matrix from PR #40.
+7. **Found by the first real tag push (v0.1.0, 2026-12-04)**: the inherited
+   fallback called the `generate-notes` REST endpoint, which requires
+   `contents: write`; the read-only version job got HTTP 403 and the run
+   failed before any build. Fixed by generating notes locally from the git
+   history (`fetch-depth: 0` + `git log` between tags), keeping the whole
+   pre-publish pipeline read-only. No release was created by the failed run.
 
 `crates/runnerctl/tests/workflow_yaml.rs` encodes the invariants above as
 regression tests (permissions, triggers, pinning, matrix, publish gating).

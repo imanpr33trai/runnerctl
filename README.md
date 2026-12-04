@@ -82,7 +82,7 @@ Releases are built by [`.github/workflows/release.yml`](.github/workflows/releas
 
 - **Tag push**: pushing a `vX.Y.Z` tag runs quality gates, builds all three targets, packages the archives and publishes a GitHub Release. Bumping the version is manual.
 - **Dry run**: running the workflow manually from the Actions tab ("Run workflow") executes gates, builds, packaging and checksum verification but never publishes anything; the archives and `SHA256SUMS` land in the run's artifacts for inspection.
-- **Release notes**: if a curated file `.github/releases/<tag>.md` exists it is used as the release body; otherwise notes are generated from commits and merged PRs. Curated notes are also bundled into the archives.
+- **Release notes**: if a curated file `.github/releases/<tag>.md` exists it is used as the release body; otherwise notes are generated from the commit history since the previous tag (merge-commit subjects carry their PR numbers). Curated notes are also bundled into the archives.
 
 Pull requests and branch pushes are validated by the separate PR CI / Push CI workflows, which never publish anything; the [CI/CD documentation](docs/CICD.md) covers the pipeline split, the security posture and release troubleshooting.
 

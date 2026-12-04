@@ -77,9 +77,11 @@ jobs:
             tag="v${workspace_version}"
             is_tag=false
           fi
-          echo "version=${workspace_version}" >> "$GITHUB_OUTPUT"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "is-tag=${is_tag}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=${workspace_version}"
+            echo "tag=${tag}"
+            echo "is-tag=${is_tag}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Prepare release notes
         env:
@@ -92,15 +94,15 @@ jobs:
             curated=".github/releases/${TAG}.md"
             if [ -f "${curated}" ]; then
               echo "Using curated notes from ${curated}"
-              cp "${curated}" release-notes.md
+              notes="$(cat "${curated}")"
             else
               echo "No curated notes at ${curated}; generating notes from commits and merged PRs"
-              gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
-                -f tag_name="${TAG}" --jq .body > release-notes.md
+              notes="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="${TAG}" --jq .body)"
             fi
           else
-            echo "Dry-run build produced by a manual workflow_dispatch run; no release notes." > release-notes.md
+            notes="Dry-run build produced by a manual workflow_dispatch run; no release notes."
           fi
+          printf '%s\n' "${notes}" > release-notes.md
 
       - name: Upload release notes artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -360,9 +362,10 @@ jobs:
       - name: Upload release assets
         run: |
           set -euo pipefail
+          # Quote the version while keeping the trailing glob intentional.
           gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" --clobber \
-            dist/runnerctl-v${VERSION}-*.tar.gz \
-            dist/runnerctl-v${VERSION}-*.zip \
+            dist/"runnerctl-v${VERSION}"-*.tar.gz \
+            dist/"runnerctl-v${VERSION}"-*.zip \
             SHA256SUMS
 
       - name: Verify draft release assets

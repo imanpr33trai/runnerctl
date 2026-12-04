@@ -21,59 +21,103 @@ on:
     tags: ['v*']
   pull_request:
     branches: [Singh]
+  schedule:
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # cancel-in-progress: true for pull requests only; push-to-Singh and tag runs
-  # keep running.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  checks:
+  actionlint:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      # v7.0.1 (node24-based; v4 runs on node20 and is deprecated)
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      # stable branch HEAD
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with:
+          tool: actionlint@1.7.12
+      - name: Lint workflows
+        run: actionlint
+
+  checks:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
-      # v2.9.3
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: cargo-checks-${{ hashFiles('**/Cargo.lock') }}
       - name: Run quality gates
-        run: bash factory/checks.sh
-      - name: Diagnose gate failure
-        if: failure()
+        shell: bash
         run: |
-          echo "Quality gates failed - the failing command is 'bash factory/checks.sh' (the step above)."
-          echo "If the error is a lockfile error (Cargo.lock out of date / --locked), refresh it with:"
-          echo "  cargo update --workspace"
-          echo "then commit the refreshed Cargo.lock."
+          set -o pipefail
+          bash factory/checks.sh 2>&1 | tee checks-failure.log
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-checks-failure-logs
+          path: checks-failure.log
+          retention-days: 7
 
   build-release:
-    needs: [checks]
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      # v7.0.1 (node24-based; v4 runs on node20 and is deprecated)
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      # stable branch HEAD
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
-      # v2.9.3
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: cargo-release-${{ hashFiles('**/Cargo.lock') }}
       - name: Build release
-        run: cargo build --locked --workspace --release
-      - name: Diagnose release failure
-        if: failure()
+        run: cargo build --release --locked
+
+  cross-platform:
+    if: github.event_name != 'schedule'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+          - os: macos-latest
+          - os: macos-15-intel
+          - os: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: cargo-cross-${{ matrix.os }}-${{ hashFiles('**/Cargo.lock') }}
+      - name: Build
+        run: cargo build --locked
+      - name: Test
+        run: cargo test --locked
+
+  dependency-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with:
+          tool: cargo-audit
+      - name: Run cargo audit with retry
         run: |
-          echo "Release build failed - the failing command is 'cargo build --locked --workspace --release' (the step above)."
-          echo "If the error is a lockfile error (Cargo.lock out of date / --locked), refresh it with:"
-          echo "  cargo update --workspace"
-          echo "then commit the refreshed Cargo.lock."
+          set -o pipefail
+          attempts=0
+          until cargo audit; do
+            attempts=$((attempts + 1))
+            if [ "$attempts" -ge 3 ]; then
+              echo "cargo audit failed after 3 attempts"
+              exit 1
+            fi
+            echo "cargo audit attempt $attempts failed; retrying in $((attempts * 5))s"
+            sleep "$((attempts * 5))"
+          done

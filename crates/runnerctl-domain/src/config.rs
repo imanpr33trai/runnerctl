@@ -74,7 +74,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    // Windows: `dirs` resolves config paths from the real user profile and
+    // ignores the environment, so tests that write the config would race on
+    // `%APPDATA%\runnerctl`; they only run where `HOME` isolation works.
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn save_load_round_trip() {
         let _guard = env_lock().lock().unwrap();
         let dir = std::env::temp_dir().join(format!("runnerctl-test-save-{}", std::process::id()));
@@ -87,8 +91,12 @@ mod tests {
             ssh_profiles: HashMap::new(),
         };
         config.save().unwrap();
+        // `dirs::config_dir()` honors `XDG_CONFIG_HOME` only on Linux; on
+        // macOS it resolves under the fake HOME. Resolve it the same way the
+        // code under test does instead of assuming the XDG layout.
         assert!(
-            dir.join("xdg")
+            dirs::config_dir()
+                .unwrap()
                 .join("runnerctl")
                 .join("config.toml")
                 .exists()
@@ -103,6 +111,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn save_load_round_trip_with_ssh_profiles() {
         let _guard = env_lock().lock().unwrap();
         let dir = std::env::temp_dir().join(format!("runnerctl-test-ssh-{}", std::process::id()));
@@ -161,6 +170,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn load_legacy_config_without_ssh_profiles() {
         let _guard = env_lock().lock().unwrap();
         let dir =
@@ -168,7 +178,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         set_home(&dir);
 
-        let config_path = dir.join("xdg").join("runnerctl").join("config.toml");
+        let config_path = dirs::config_dir()
+            .unwrap()
+            .join("runnerctl")
+            .join("config.toml");
         std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
         std::fs::write(
             &config_path,

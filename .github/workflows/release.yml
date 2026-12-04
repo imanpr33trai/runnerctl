@@ -1,0 +1,297 @@
+name: Release
+
+# Multi-platform release pipeline. Runs only for `v*` tag pushes (which
+# publish a GitHub Release) and for manual `workflow_dispatch` (a dry-run
+# that exercises gates, build and packaging but never publishes). Ordinary
+# pushes and PRs are handled by ci.yml, never by this workflow.
+#
+# Archive name pattern: runnerctl-vX.Y.Z-<target>.tar.gz, except
+# x86_64-pc-windows-msvc which produces runnerctl-vX.Y.Z-<target>.zip.
+# Every archive carries the binary, README.md and release-notes.md, and a
+# single SHA256SUMS manifest covers all five archives.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Guard version and prepare notes
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      is-tag: ${{ steps.resolve.outputs.is-tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve and guard version
+        id: resolve
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          workspace_version="$(awk '/^\[workspace\.package\]/{pkg=1;next} /^\[/{pkg=0} pkg && /^version *= *"/{sub(/^version *= *"/,"");sub(/"$/,"");print;exit}' Cargo.toml)"
+          echo "Workspace version: ${workspace_version}"
+          if [ "${EVENT}" = "push" ]; then
+            tag="${REF_NAME}"
+            if ! printf '%s' "${tag}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::Tag '${tag}' must match ^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+              exit 1
+            fi
+            if [ "${tag#v}" != "${workspace_version}" ]; then
+              echo "::error::Tag '${tag}' does not match workspace version '${workspace_version}' from Cargo.toml"
+              exit 1
+            fi
+            is_tag=true
+          else
+            tag="v${workspace_version}"
+            is_tag=false
+          fi
+          echo "version=${workspace_version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "is-tag=${is_tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IS_TAG: ${{ steps.resolve.outputs.is-tag }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${IS_TAG}" = "true" ]; then
+            curated=".github/releases/${TAG}.md"
+            if [ -f "${curated}" ]; then
+              echo "Using curated notes from ${curated}"
+              cp "${curated}" release-notes.md
+            else
+              echo "No curated notes at ${curated}; generating notes from commits and merged PRs"
+              gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+                -f tag_name="${TAG}" --jq .body > release-notes.md
+            fi
+          else
+            echo "Dry-run build produced by a manual workflow_dispatch run; no release notes." > release-notes.md
+          fi
+
+      - name: Upload release notes artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  gates:
+    name: Quality gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-gates-${{ hashFiles('**/Cargo.lock') }}
+      - name: Run quality gates
+        run: bash factory/checks.sh
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: [version, gates]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Download release notes
+        uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          # Archive name pattern: runnerctl-vX.Y.Z-<target>.tar.gz
+          archive="runnerctl-v${VERSION}-${TARGET}.tar.gz"
+          staging="runnerctl-v${VERSION}-${TARGET}"
+          rm -rf dist
+          mkdir -p "dist/${staging}"
+          cp "target/${TARGET}/release/runnerctl" "dist/${staging}/runnerctl"
+          cp README.md "dist/${staging}/README.md"
+          cp release-notes.md "dist/${staging}/release-notes.md"
+          tar -czf "dist/${archive}" -C dist "${staging}"
+          ( cd dist && sha256sum "${archive}" > "sha256-${TARGET}.txt" )
+          rm -rf "dist/${staging}"
+
+      - name: Verify archive (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          archive="runnerctl-v${VERSION}-${TARGET}.tar.gz"
+          extract_dir="runnerctl-v${VERSION}-${TARGET}"
+          rm -rf verify
+          mkdir verify
+          tar -xzf "dist/${archive}" -C verify
+          for file in "${extract_dir}/runnerctl" \
+                      "${extract_dir}/README.md" \
+                      "${extract_dir}/release-notes.md"; do
+            test -f "verify/${file}"
+          done
+          version_output="$("./verify/${extract_dir}/runnerctl" --version)"
+          echo "${version_output}"
+          "./verify/${extract_dir}/runnerctl" --help > /dev/null
+          case "${version_output}" in
+            *"${VERSION}"*) ;;
+            *) echo "::error::--version output does not contain ${VERSION}: ${version_output}"; exit 1 ;;
+          esac
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Archive name pattern: runnerctl-vX.Y.Z-<target>.zip
+          $archive = "runnerctl-v$env:VERSION-$env:TARGET.zip"
+          $staging = "runnerctl-v$env:VERSION-$env:TARGET"
+          if (Test-Path dist) { Remove-Item -Recurse -Force dist }
+          New-Item -ItemType Directory -Force -Path "dist/$staging" | Out-Null
+          Copy-Item "target/$env:TARGET/release/runnerctl.exe" "dist/$staging/runnerctl.exe"
+          Copy-Item README.md "dist/$staging/README.md"
+          Copy-Item release-notes.md "dist/$staging/release-notes.md"
+          Compress-Archive -Path "dist/$staging" -DestinationPath "dist/$archive"
+          $digest = (Get-FileHash -Algorithm SHA256 "dist/$archive").Hash.ToLower()
+          # Write with an LF line ending so sha256sum -c can parse the file.
+          [IO.File]::WriteAllText((Join-Path (Get-Location).Path "dist/sha256-$env:TARGET.txt"), "$digest  $archive`n")
+          Remove-Item -Recurse -Force "dist/$staging"
+
+      - name: Verify archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = "runnerctl-v$env:VERSION-$env:TARGET.zip"
+          $staging = "runnerctl-v$env:VERSION-$env:TARGET"
+          if (Test-Path verify) { Remove-Item -Recurse -Force verify }
+          Expand-Archive -Path "dist/$archive" -DestinationPath verify
+          foreach ($file in @("$staging/runnerctl.exe", "$staging/README.md", "$staging/release-notes.md")) {
+            if (-not (Test-Path "verify/$file")) { throw "missing $file in archive" }
+          }
+          $exe = "verify/$staging/runnerctl.exe"
+          $versionOutput = & $exe --version
+          if ($LASTEXITCODE -ne 0) { throw "--version exited with $LASTEXITCODE" }
+          Write-Host $versionOutput
+          & $exe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "--help exited with $LASTEXITCODE" }
+          if ("$versionOutput" -notmatch [regex]::Escape($env:VERSION)) {
+            throw "--version output does not contain $env:VERSION"
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.target }}
+          path: |
+            dist/runnerctl-v${{ needs.version.outputs.version }}-${{ matrix.target }}.*
+            dist/sha256-${{ matrix.target }}.txt
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [version, build]
+    if: ${{ needs.version.outputs.is-tag == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: build-*
+          path: dist
+          merge-multiple: true
+
+      - name: Download release notes
+        uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+
+      - name: Verify checksums
+        run: |
+          set -euo pipefail
+          ls -l dist
+          cat dist/sha256-*.txt > SHA256SUMS
+          echo "SHA256SUMS:"
+          cat SHA256SUMS
+          expected=5
+          count="$(wc -l < SHA256SUMS)"
+          if [ "${count}" -ne "${expected}" ]; then
+            echo "::error::Expected ${expected} archive checksums, found ${count}"
+            exit 1
+          fi
+          ( cd dist && sha256sum -c ../SHA256SUMS )
+
+      - name: Create release if absent
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
+            echo "Release ${TAG} already exists; reusing it"
+          else
+            gh release create "${TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "runnerctl ${VERSION}" \
+              --notes-file release-notes.md
+          fi
+
+      - name: Upload release assets
+        run: |
+          set -euo pipefail
+          gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" --clobber \
+            dist/runnerctl-v${VERSION}-*.tar.gz \
+            dist/runnerctl-v${VERSION}-*.zip \
+            SHA256SUMS
+
+      - name: Re-verify published assets
+        run: |
+          set -euo pipefail
+          rm -rf published
+          mkdir published
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir published --clobber
+          ( cd published && sha256sum -c SHA256SUMS )

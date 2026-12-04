@@ -9,7 +9,8 @@ The repo is a Cargo workspace (`members = ["crates/*"]`, resolver 2):
 - `crates/runnerctl/` — the `runnerctl` binary; `main()` parses the CLI, initializes the JSON `tracing` subscriber (controlled by `RUST_LOG`; the global `--quiet`/`-q` flag forces level `error`) and delegates to `runnerctl_cli`.
 - `crates/runnerctl-cli/` — `clap` command parsing and the `run()` entry point.
 - `crates/runnerctl-tui/` — the interactive terminal UI behind `runnerctl tui` (ratatui + crossterm): app shell with a central `Action` dispatch plus the Overview, Fleet, SSH profiles and Repositories screens; GitHub data loads in tokio tasks off the render thread.
-- `crates/runnerctl-domain/` — core domain types (`Runner`, `Job`, `Repository`) plus the file-backed fleet registry: `FleetRegistry` in `src/registry.rs`, persisted at `~/.config/runnerctl/fleet.toml`, loaded on startup and saved on every mutation (same pattern as `Config`).
+- `crates/runnerctl-domain/` — core domain types (`Runner`, `Job`, `Repository`) plus the SQLite-backed fleet registry: `FleetRegistry` in `src/registry.rs`, persisted via `runnerctl-store` at `~/.local/share/runnerctl/runnerctl.db` (with a one-time import of a legacy `~/.config/runnerctl/fleet.toml`), loaded on startup and written on every mutation (same pattern as `Config`).
+- `crates/runnerctl-store/` — the SQLite storage layer (rusqlite, bundled): `Store` in `src/lib.rs`, a versioned-migration database with `foreign_keys`, integrity checks and transactions; holds the runner rows, an append-only event log (`fleet events`) and the legacy-import flag.
 - `crates/runnerctl-error/` — `Error` enum, `Result` alias, `Context` trait.
 
 Shared dependency versions live in `[workspace.dependencies]` at the root.
@@ -34,6 +35,8 @@ cargo build --locked
 
 `factory/checks.sh` runs all of them. Keep checks non-interactive and never rewrite files in a check: no `cargo fmt` without `--check`, no snapshot updates.
 
+`.github/workflows/release.yml` (separate from `ci.yml`) builds and publishes multi-platform releases on `v*` tag pushes; manual `workflow_dispatch` runs are a non-publishing dry-run. `ci.yml` runs on push/PR to `Singh`, a nightly `schedule` (audit only) and manual dispatch, with workflow-level read-only permissions and SHA-pinned actions; it lints workflow YAML with `actionlint` and audits dependencies with `cargo audit` (retry policy and advisory-exception process in `docs/DEPENDENCY_SECURITY.md`, which Dependabot complements with weekly `cargo` and `github-actions` updates). Workflow YAML is syntax-checked by `crates/runnerctl/tests/workflow_yaml.rs` under `cargo test`, so a malformed workflow file fails the factory gate.
+
 ## Software factory
 
 `/factory run` builds every open GitHub issue labeled `factory` through intake → spec → build → gate → review → approve, one PR per issue. State is in `factory/jobs/` (gitignored); `factory/bin/job` is its only writer. Checks: `factory/checks.sh`. Dashboard: `cd factory && python3 -m http.server`, then open http://localhost:8000/dashboard.html.
@@ -42,4 +45,4 @@ Each job works in its own git worktree, a full checkout of the repo at `.worktre
 
 ## Documentation
 
-Project discovery, requirements, architecture and tracking docs live in the `docs/` tree and the repo root: `docs/PROJECT_DISCOVERY.md`, `docs/REQUIREMENTS.md`, `docs/architecture/ARCHITECTURE.md`, `docs/decisions/DECISIONS.md`, `IMPLEMENTATION_PLAN.md`, `IMPLEMENTATION_PROGRESS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`.
+Project discovery, requirements, architecture and tracking docs live in the `docs/` tree and the repo root: `docs/PROJECT_DISCOVERY.md`, `docs/REQUIREMENTS.md`, `docs/architecture/ARCHITECTURE.md`, `docs/decisions/DECISIONS.md`, `IMPLEMENTATION_PLAN.md`, `IMPLEMENTATION_PROGRESS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`, `FINAL_IMPLEMENTATION_REPORT.md`.

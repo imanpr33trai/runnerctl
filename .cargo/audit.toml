@@ -1,0 +1,13 @@
+# cargo-audit configuration (.cargo/audit.toml is where cargo audit 0.23+
+# discovers it): the CI dependency-security job runs `cargo audit`, which
+# applies the accepted exceptions below. Keep the list short-lived and review
+# each entry (docs/DEPENDENCY_SECURITY.md).
+
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0459 / CVE-2026-119375: bundled SQLite (via rusqlite 0.31 /
+    # libsqlite3-sys 0.28) is affected; the fix ships in libsqlite3-sys 0.39
+    # with rusqlite 0.41. Bumping rusqlite is a follow-up issue, not part of
+    # this CI slice. Migrated from the deny.toml of the retired cargo-deny job.
+    "RUSTSEC-2026-0459",
+]

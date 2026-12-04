@@ -35,7 +35,7 @@ cargo build --locked
 
 `factory/checks.sh` runs all of them. Keep checks non-interactive and never rewrite files in a check: no `cargo fmt` without `--check`, no snapshot updates.
 
-`.github/workflows/release.yml` (separate from `ci.yml`) builds and publishes multi-platform releases on `v*` tag pushes; manual `workflow_dispatch` runs are a non-publishing dry-run. Workflow YAML is syntax-checked by `crates/runnerctl/tests/workflow_yaml.rs` under `cargo test`, so a malformed workflow file fails the factory gate.
+`.github/workflows/release.yml` (separate from `ci.yml`) builds and publishes multi-platform releases on `v*` tag pushes; manual `workflow_dispatch` runs are a non-publishing dry-run. `ci.yml` runs on push/PR to `Singh`, a nightly `schedule` (audit only) and manual dispatch, with workflow-level read-only permissions and SHA-pinned actions; it lints workflow YAML with `actionlint` and audits dependencies with `cargo audit` (retry policy and advisory-exception process in `docs/DEPENDENCY_SECURITY.md`, which Dependabot complements with weekly `cargo` and `github-actions` updates). Workflow YAML is syntax-checked by `crates/runnerctl/tests/workflow_yaml.rs` under `cargo test`, so a malformed workflow file fails the factory gate.
 
 ## Software factory
 

@@ -216,6 +216,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn save_load_round_trip() {
         let _guard = env_lock().lock().unwrap();
         let dir = temp_home("registry-roundtrip");
@@ -230,8 +231,12 @@ mod tests {
                 None,
             )
             .unwrap();
+        // `dirs::data_dir()` honors `XDG_DATA_HOME` only on Linux; on macOS
+        // it resolves under the fake HOME. Resolve it the same way the code
+        // under test does instead of assuming the XDG layout.
         assert!(
-            dir.join("data")
+            dirs::data_dir()
+                .unwrap()
                 .join("runnerctl")
                 .join("runnerctl.db")
                 .exists()
@@ -243,7 +248,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    // Windows: `dirs` resolves store paths from the real user profile and
+    // ignores the environment, so tests that write the registry would race
+    // on `%APPDATA%\runnerctl`; they only run where `HOME` isolation works.
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn create_runner_persists_and_returns_requested_runner() {
         let _guard = env_lock().lock().unwrap();
         let dir = temp_home("registry-create");
@@ -276,6 +285,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn remove_deletes_and_persists_with_events() {
         let _guard = env_lock().lock().unwrap();
         let dir = temp_home("registry-remove");
@@ -307,11 +317,15 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn legacy_import_runs_on_first_load_and_renames_file() {
         let _guard = env_lock().lock().unwrap();
         let dir = temp_home("registry-import");
         set_home(&dir);
-        let config_dir = dir.join("xdg").join("runnerctl");
+        // `dirs::config_dir()` honors `XDG_CONFIG_HOME` only on Linux; on
+        // macOS it resolves under the fake HOME. Resolve it the same way the
+        // code under test does instead of assuming the XDG layout.
+        let config_dir = dirs::config_dir().unwrap().join("runnerctl");
         std::fs::create_dir_all(&config_dir).unwrap();
         let fleet_toml = config_dir.join("fleet.toml");
         let legacy = "\
@@ -343,11 +357,12 @@ profile = \"macos\"
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn unparseable_legacy_file_fails_load_and_stays_put() {
         let _guard = env_lock().lock().unwrap();
         let dir = temp_home("registry-import-broken");
         set_home(&dir);
-        let config_dir = dir.join("xdg").join("runnerctl");
+        let config_dir = dirs::config_dir().unwrap().join("runnerctl");
         std::fs::create_dir_all(&config_dir).unwrap();
         let fleet_toml = config_dir.join("fleet.toml");
         std::fs::write(&fleet_toml, "this is not toml").unwrap();

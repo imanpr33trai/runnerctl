@@ -473,6 +473,7 @@ mod tests {
     }
 
     /// A legacy fleet.toml in the current `FleetRegistry` TOML shape.
+    #[cfg(not(target_os = "windows"))]
     fn legacy_fleet_toml() -> &'static str {
         "\
 [[runners]]
@@ -491,8 +492,11 @@ repository_id = \"01ARZ3NDEKTSV4RRFFQ69G5FAX\"
     }
 
     /// Writes a legacy fleet.toml under the isolated config dir.
-    fn seed_legacy_fleet(dir: &Path, text: &str) -> (PathBuf, PathBuf) {
-        let config_dir = dir.join("xdg").join("runnerctl");
+    // `dirs::config_dir()` honors `XDG_CONFIG_HOME` only on Linux; on macOS
+    // it resolves under the fake HOME set by `set_env`.
+    #[cfg(not(target_os = "windows"))]
+    fn seed_legacy_fleet(text: &str) -> (PathBuf, PathBuf) {
+        let config_dir = dirs::config_dir().unwrap().join("runnerctl");
         std::fs::create_dir_all(&config_dir).unwrap();
         let fleet = config_dir.join("fleet.toml");
         std::fs::write(&fleet, text).unwrap();
@@ -716,12 +720,17 @@ repository_id = \"01ARZ3NDEKTSV4RRFFQ69G5FAX\"
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    // Windows: `dirs` resolves store paths from the real user profile and
+    // ignores the environment, so tests that open the default database or
+    // seed the config dir would race on `%APPDATA%\runnerctl`; they only run
+    // where `HOME` isolation works.
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn import_runs_once_and_renames_legacy_file() {
         let _guard = env_lock().lock().unwrap();
         let dir = temp_dir("import-happy");
         set_env(&dir);
-        let (fleet, imported) = seed_legacy_fleet(&dir, legacy_fleet_toml());
+        let (fleet, imported) = seed_legacy_fleet(legacy_fleet_toml());
 
         let store = Store::open(&Store::default_path().unwrap()).unwrap();
         let runners = store.list_runners().unwrap();
@@ -751,6 +760,7 @@ repository_id = \"01ARZ3NDEKTSV4RRFFQ69G5FAX\"
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn import_sets_flag_without_legacy_file() {
         let _guard = env_lock().lock().unwrap();
         let dir = temp_dir("import-missing");
@@ -766,13 +776,14 @@ repository_id = \"01ARZ3NDEKTSV4RRFFQ69G5FAX\"
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn import_renames_stray_legacy_file_when_flag_set() {
         let _guard = env_lock().lock().unwrap();
         let dir = temp_dir("import-flag-stray");
         set_env(&dir);
         // First open sets the flag (crash-after-commit simulation setup).
         drop(Store::open(&Store::default_path().unwrap()).unwrap());
-        let (fleet, imported) = seed_legacy_fleet(&dir, legacy_fleet_toml());
+        let (fleet, imported) = seed_legacy_fleet(legacy_fleet_toml());
 
         Store::open(&Store::default_path().unwrap()).unwrap();
         assert!(!fleet.exists());
@@ -785,11 +796,12 @@ repository_id = \"01ARZ3NDEKTSV4RRFFQ69G5FAX\"
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn import_commits_before_rename() {
         let _guard = env_lock().lock().unwrap();
         let dir = temp_dir("import-commit-order");
         set_env(&dir);
-        let (fleet, imported) = seed_legacy_fleet(&dir, legacy_fleet_toml());
+        let (fleet, imported) = seed_legacy_fleet(legacy_fleet_toml());
         // Make the post-commit rename fail: the target exists as a directory.
         std::fs::create_dir(&imported).unwrap();
 
@@ -809,11 +821,12 @@ repository_id = \"01ARZ3NDEKTSV4RRFFQ69G5FAX\"
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn import_fails_on_unparseable_legacy_file() {
         let _guard = env_lock().lock().unwrap();
         let dir = temp_dir("import-broken");
         set_env(&dir);
-        let (fleet, imported) = seed_legacy_fleet(&dir, "this is not toml");
+        let (fleet, imported) = seed_legacy_fleet("this is not toml");
 
         let err = Store::open(&Store::default_path().unwrap()).unwrap_err();
         assert!(

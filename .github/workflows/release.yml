@@ -394,7 +394,7 @@ jobs:
             echo "::error::macOS assets must never be published"
             exit 1
           fi
-          release_tag="$(printf '%s\n' "${release_json}" | jq -r '.tag_name')"
+          release_tag="$(printf '%s\n' "${release_json}" | jq -r '.tagName')"
           if [ "${release_tag}" != "${TAG}" ]; then
             echo "::error::Release tag mismatch: '${release_tag}' != '${TAG}'"
             exit 1

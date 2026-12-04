@@ -33,9 +33,9 @@ is in `FINAL_IMPLEMENTATION_REPORT.md`.
     and snapshot testing. Open follow-ups: #25 (CI fixes), #23 (release
     pipeline), #24 (workflow hardening); phase 10 (CLI and diagnostics —
     `--json`, completions, `doctor`) is open as PR #28.
-11. Two RustSec advisories are accepted in `deny.toml` with reasons:
-    `RUSTSEC-2026-0459` (bundled-SQLite CVE; fix needs a `rusqlite` upgrade)
-    and `RUSTSEC-2026-0543` (unmaintained `chrono`; needs a replacement).
+11. `RUSTSEC-2026-0459` (bundled-SQLite CVE; fix needs a `rusqlite` upgrade)
+    is accepted in `audit.toml`; `RUSTSEC-2026-0543` (unmaintained `chrono`;
+    needs a replacement) is reported as a warning by `cargo audit`.
 12. `GitHubClient` has no mock HTTP server, so live-API behavior (401
     mapping, pagination, error bodies) is only verified by the manual
     network checks in `TEST_REPORT.md`.

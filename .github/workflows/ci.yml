@@ -1,8 +1,24 @@
+# CI for the Singh integration branch.
+#
+# Security and reliability posture:
+# - Least-privilege permissions: the top-level `permissions:` block grants the
+#   GITHUB_TOKEN only `contents: read`, so untrusted pull-request code gets no
+#   write access and no secrets.
+# - Immutable SHA pinning policy: every third-party action is pinned to a full
+#   40-char commit SHA (the tag/branch it resolves to is noted in a comment).
+#   Upgrade an action by bumping the SHA together with the comment, never by
+#   floating a mutable tag.
+# - Per-PR concurrency cancellation: superseded pull-request runs cancel each
+#   other (cancel-in-progress: true on `pull_request` events only — for PRs
+#   github.ref is refs/pull/<number>/merge, so each PR gets its own group);
+#   runs on push to Singh and on release tags (`v*`) are never cancelled.
+
 name: CI
 
 on:
   push:
     branches: [Singh]
+    tags: ['v*']
   pull_request:
     branches: [Singh]
   schedule:

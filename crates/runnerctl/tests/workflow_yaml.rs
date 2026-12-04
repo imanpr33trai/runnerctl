@@ -39,9 +39,10 @@ fn workflow_files_parse_as_yaml() {
     }
 }
 
-// Structural assertions for ci.yml only. `release.yml` is out of scope here:
-// its pins and permissions belong to the release-publishing slice, so the
-// checks below deliberately never touch it.
+// Structural assertions for ci.yml, plus one for the release.yml build
+// matrix. The rest of `release.yml` (pins, permissions, publish steps) is out
+// of scope here: it belongs to the release-publishing slice, so the checks
+// below only touch its build matrix.
 
 use yaml_rust2::Yaml;
 
@@ -55,6 +56,10 @@ fn load_yaml(path: &std::path::Path) -> Yaml {
 
 fn ci_yaml() -> Yaml {
     load_yaml(&workflow_dir().join("ci.yml"))
+}
+
+fn release_yaml() -> Yaml {
+    load_yaml(&workflow_dir().join("release.yml"))
 }
 
 fn find<'a>(yaml: &'a Yaml, key: &str) -> Option<&'a Yaml> {
@@ -145,6 +150,39 @@ fn ci_workflow_has_schedule_and_dispatch_triggers() {
     assert!(
         find(triggers, "workflow_dispatch").is_some(),
         "ci.yml must keep a workflow_dispatch trigger"
+    );
+}
+
+#[test]
+fn release_workflow_build_matrix_is_linux_and_windows_only() {
+    let release = release_yaml();
+    let jobs = get(&release, "jobs");
+    let build = get(jobs, "build");
+    let matrix = get(get(build, "strategy"), "matrix");
+    let entries = get(matrix, "include")
+        .as_vec()
+        .expect("matrix.include must be a list");
+    let mut targets: Vec<&str> = entries
+        .iter()
+        .map(|entry| {
+            get(entry, "target")
+                .as_str()
+                .expect("matrix entry must have a string `target`")
+        })
+        .collect();
+    targets.sort_unstable();
+    assert_eq!(
+        targets,
+        vec![
+            "aarch64-unknown-linux-gnu",
+            "x86_64-pc-windows-msvc",
+            "x86_64-unknown-linux-gnu",
+        ],
+        "release build matrix must contain exactly the Linux and Windows targets"
+    );
+    assert!(
+        !targets.iter().any(|target| target.contains("apple-darwin")),
+        "release build matrix must not contain an apple-darwin target"
     );
 }
 

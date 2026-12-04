@@ -375,7 +375,9 @@ jobs:
           mkdir published
           gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir published --clobber
           ( cd published && sha256sum -c SHA256SUMS )
-          release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
+          # `gh release view` (unlike the by-tag REST endpoint) also resolves
+          # draft releases, and the release is still a draft here.
+          release_json="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json tagName,assets)"
           names="$(printf '%s\n' "${release_json}" | jq -r '.assets[].name' | sort)"
           expected="$(printf '%s\n' \
             "runnerctl-v${VERSION}-aarch64-unknown-linux-gnu.tar.gz" \

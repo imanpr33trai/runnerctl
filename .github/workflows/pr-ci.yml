@@ -1,0 +1,155 @@
+# Pull-request CI: validates a proposed change before it is merged.
+#
+# This workflow never publishes anything: it runs with only `contents: read`,
+# has no release, tag or artifact-publishing responsibilities, and stays safe
+# to run on untrusted fork pull requests (no secrets are referenced).
+# Branch-push validation lives in push-ci.yml and release publishing in
+# release.yml — see docs/CICD.md for the split.
+#
+# Security and reliability posture (shared with the other workflows):
+# - Least-privilege permissions: the GITHUB_TOKEN gets only `contents: read`.
+# - Immutable SHA pinning policy: every third-party action is pinned to a full
+#   40-char commit SHA (the tag/branch it resolves to is noted in a comment).
+#   Upgrade an action by bumping the SHA together with the comment, never by
+#   floating a mutable tag.
+# - Per-PR concurrency cancellation: a newer commit on the same PR cancels the
+#   superseded run (on pull_request events github.ref is
+#   refs/pull/<number>/merge, so each PR gets its own group).
+# - Every job carries a timeout so a hung step cannot burn runner minutes.
+
+name: PR CI
+
+on:
+  pull_request:
+    branches: [Singh]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-workflows:
+    name: Lint workflows (actionlint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Installed directly from the actionlint release (checksum-verified)
+      # instead of through a third-party installer action: the installer's
+      # tool database dropped actionlint once and broke CI (see docs/CICD.md).
+      - name: Install actionlint (checksum-verified)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${RUNNER_OS}-${RUNNER_ARCH}" in
+            Linux-X64)   asset="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" ;;
+            Linux-ARM64) asset="actionlint_${ACTIONLINT_VERSION}_linux_arm64.tar.gz" ;;
+            macOS-X64)   asset="actionlint_${ACTIONLINT_VERSION}_darwin_amd64.tar.gz" ;;
+            macOS-ARM64) asset="actionlint_${ACTIONLINT_VERSION}_darwin_arm64.tar.gz" ;;
+            *) echo "::error::Unsupported runner ${RUNNER_OS}-${RUNNER_ARCH} for actionlint"; exit 1 ;;
+          esac
+          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          work="$(mktemp -d)"
+          curl -fsSLo "${work}/${asset}" "${base}/${asset}"
+          curl -fsSLo "${work}/checksums.txt" "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          grep -E "^[0-9a-f]{64}  ${asset}\$" "${work}/checksums.txt" | (cd "${work}" && sha256sum -c -)
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf "${work}/${asset}" -C "${RUNNER_TEMP}/bin" actionlint
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+      - name: Lint workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+          actionlint --version
+          actionlint -color
+
+  quality-gates:
+    name: Quality gates (fmt, check, clippy, test, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: pr-quality-gates-${{ hashFiles('**/Cargo.lock') }}
+      - name: Run quality gates
+        shell: bash
+        run: |
+          set -o pipefail
+          bash factory/checks.sh 2>&1 | tee checks-failure.log
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pr-quality-gates-failure-logs
+          path: checks-failure.log
+          retention-days: 7
+
+  build-release:
+    name: Release build (--workspace --release --locked)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: pr-release-build-${{ hashFiles('**/Cargo.lock') }}
+      - name: Build release
+        run: cargo build --workspace --release --locked
+
+  cross-platform:
+    name: Cross-platform build & test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      # One platform failing must not hide another platform's result.
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+          - os: macos-latest
+          - os: macos-15-intel
+          - os: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: pr-cross-${{ matrix.os }}-${{ hashFiles('**/Cargo.lock') }}
+      - name: Build
+        run: cargo build --locked
+      - name: Test
+        run: cargo test --locked
+
+  dependency-security:
+    name: Dependency audit (cargo-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with:
+          tool: cargo-audit
+      - name: Run cargo audit with retry
+        run: |
+          set -o pipefail
+          attempts=0
+          until cargo audit; do
+            attempts=$((attempts + 1))
+            if [ "$attempts" -ge 3 ]; then
+              echo "cargo audit failed after 3 attempts"
+              exit 1
+            fi
+            echo "cargo audit attempt $attempts failed; retrying in $((attempts * 5))s"
+            sleep "$((attempts * 5))"
+          done

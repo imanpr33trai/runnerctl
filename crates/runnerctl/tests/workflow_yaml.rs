@@ -1,8 +1,13 @@
-//! Guards the GitHub Actions workflows against malformed YAML.
+//! Guards the GitHub Actions workflows against malformed YAML and against
+//! regressions in the pipeline architecture.
 //!
 //! The factory gate (`factory/checks.sh`) only runs cargo checks, so this is
 //! the check that catches a broken `.github/workflows/*.yml` before it fails
-//! in CI: every workflow file must parse as valid YAML.
+//! in CI. The structural assertions below pin the security posture that the
+//! three-pipeline split (pr-ci.yml / push-ci.yml / release.yml, see
+//! docs/CICD.md) relies on: read-only validation pipelines, SHA-pinned
+//! actions, tag-triggered publishing only, and a Linux/Windows-only release
+//! matrix.
 
 use std::path::PathBuf;
 
@@ -39,11 +44,6 @@ fn workflow_files_parse_as_yaml() {
     }
 }
 
-// Structural assertions for ci.yml, plus one for the release.yml build
-// matrix. The rest of `release.yml` (pins, permissions, publish steps) is out
-// of scope here: it belongs to the release-publishing slice, so the checks
-// below only touch its build matrix.
-
 use yaml_rust2::Yaml;
 
 fn load_yaml(path: &std::path::Path) -> Yaml {
@@ -54,12 +54,8 @@ fn load_yaml(path: &std::path::Path) -> Yaml {
     docs.into_iter().next().expect("first YAML document")
 }
 
-fn ci_yaml() -> Yaml {
-    load_yaml(&workflow_dir().join("ci.yml"))
-}
-
-fn release_yaml() -> Yaml {
-    load_yaml(&workflow_dir().join("release.yml"))
+fn load_workflow(name: &str) -> Yaml {
+    load_yaml(&workflow_dir().join(name))
 }
 
 fn find<'a>(yaml: &'a Yaml, key: &str) -> Option<&'a Yaml> {
@@ -72,75 +68,124 @@ fn get<'a>(yaml: &'a Yaml, key: &str) -> &'a Yaml {
     find(yaml, key).unwrap_or_else(|| panic!("expected key `{key}` in YAML map"))
 }
 
-#[test]
-fn ci_workflow_has_least_privilege_permissions() {
-    let ci = ci_yaml();
-    assert_eq!(
-        get(&ci, "permissions").as_str(),
-        None,
-        "workflow permissions must be a mapping, not a scalar"
-    );
-    assert_eq!(
-        get(get(&ci, "permissions"), "contents").as_str(),
-        Some("read"),
-        "ci.yml must grant only contents: read at workflow level"
-    );
+fn job_contents_permission(job: &Yaml) -> Option<&str> {
+    find(job, "permissions")
+        .and_then(|permissions| find(permissions, "contents"))
+        .and_then(Yaml::as_str)
 }
 
 #[test]
-fn ci_workflow_cancels_superseded_runs() {
-    let ci = ci_yaml();
-    let concurrency = get(&ci, "concurrency");
-    assert_eq!(
-        get(concurrency, "cancel-in-progress"),
-        &Yaml::Boolean(true),
-        "concurrency.cancel-in-progress must be true"
-    );
-}
-
-#[test]
-fn ci_workflow_pins_third_party_actions_to_full_shas() {
-    let ci = ci_yaml();
-    let mut pinned = 0;
-    for (_, job) in get(&ci, "jobs")
-        .as_hash()
-        .expect("jobs must be a mapping")
-        .iter()
-    {
-        for step in get(job, "steps").as_vec().expect("steps must be a list") {
-            let Some(uses) = find(step, "uses").and_then(Yaml::as_str) else {
-                continue; // run-only step, no action reference
-            };
-            if uses.starts_with("./") {
-                continue; // not a third-party action reference
-            }
-            let (repo, version) = uses
-                .split_once('@')
-                .unwrap_or_else(|| panic!("`uses: {uses}` has no @ pin"));
-            assert!(
-                !repo.is_empty() && !version.is_empty(),
-                "`uses: {uses}` is not a usable pin"
+fn validation_workflows_grant_only_read_permissions() {
+    for name in ["pr-ci.yml", "push-ci.yml"] {
+        let workflow = load_workflow(name);
+        let permissions = get(&workflow, "permissions");
+        assert_eq!(
+            get(permissions, "contents").as_str(),
+            Some("read"),
+            "{name} must grant only contents: read at workflow level"
+        );
+        for (job_name, job) in get(&workflow, "jobs")
+            .as_hash()
+            .expect("jobs must be a mapping")
+        {
+            assert_ne!(
+                job_contents_permission(job),
+                Some("write"),
+                "job {job_name:?} in {name} must not receive contents: write; \
+                 validation pipelines never publish"
             );
-            assert!(
-                version.len() == 40 && version.bytes().all(|b| b.is_ascii_hexdigit()),
-                "`uses: {uses}` must pin a full 40-hex commit SHA, got `{version}`"
-            );
-            pinned += 1;
         }
     }
+}
+
+#[test]
+fn release_workflow_grants_write_only_to_the_publish_job() {
+    let release = load_workflow("release.yml");
+    assert_eq!(
+        get(get(&release, "permissions"), "contents").as_str(),
+        Some("read"),
+        "release.yml must default to contents: read at workflow level"
+    );
+    let jobs = get(&release, "jobs");
+    let publish = get(jobs, "publish");
+    assert_eq!(
+        job_contents_permission(publish),
+        Some("write"),
+        "the publish job is the only job allowed to hold contents: write"
+    );
+    for (job_name, job) in jobs.as_hash().expect("jobs must be a mapping") {
+        let name = job_name.as_str().unwrap_or("<non-string job key>");
+        if name == "publish" {
+            continue;
+        }
+        assert_ne!(
+            job_contents_permission(job),
+            Some("write"),
+            "job {name} must not receive contents: write; only publish may"
+        );
+    }
+}
+
+#[test]
+fn validation_workflows_cancel_superseded_runs() {
+    for name in ["pr-ci.yml", "push-ci.yml"] {
+        let workflow = load_workflow(name);
+        let concurrency = get(&workflow, "concurrency");
+        // pr-ci.yml cancels unconditionally (true); push-ci.yml gates the
+        // cancellation on the event with an expression so scheduled and
+        // manual runs never cancel in-progress pushes. Both forms count as
+        // enabled; a literal `false` would regress the policy.
+        match get(concurrency, "cancel-in-progress") {
+            Yaml::Boolean(true) => {}
+            Yaml::String(expr) if expr.starts_with("${{") => {}
+            other => panic!("{name} must enable concurrency.cancel-in-progress, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn pr_workflow_triggers_on_pull_requests_to_the_default_branch() {
+    let pr = load_workflow("pr-ci.yml");
+    let triggers = get(&pr, "on");
+    let pull_request = get(triggers, "pull_request");
+    let branches = get(pull_request, "branches")
+        .as_vec()
+        .expect("pull_request trigger must list branches");
     assert!(
-        pinned >= 3,
-        "expected several pinned actions in ci.yml, found {pinned}"
+        branches
+            .iter()
+            .any(|branch| branch.as_str() == Some("Singh")),
+        "PR CI must gate merges into the default branch `Singh`, got {branches:?}"
     );
 }
 
 #[test]
-fn ci_workflow_has_schedule_and_dispatch_triggers() {
-    let ci = ci_yaml();
-    let triggers = get(&ci, "on");
+fn push_workflow_triggers_on_branch_pushes_not_tags() {
+    let push = load_workflow("push-ci.yml");
+    let triggers = get(&push, "on");
+    let push_trigger = get(triggers, "push");
+    let branches = get(push_trigger, "branches")
+        .as_vec()
+        .expect("push trigger must list branches");
+    assert!(
+        branches
+            .iter()
+            .any(|branch| branch.as_str() == Some("Singh")),
+        "push CI must validate the default branch `Singh`, got {branches:?}"
+    );
+    assert!(
+        find(push_trigger, "tags").is_none(),
+        "push CI must not run on tag pushes; publishing belongs to release.yml"
+    );
+}
+
+#[test]
+fn push_workflow_keeps_nightly_audit_and_manual_dispatch() {
+    let push = load_workflow("push-ci.yml");
+    let triggers = get(&push, "on");
     let schedule = get(triggers, "schedule")
         .as_vec()
-        .unwrap_or_else(|| panic!("ci.yml must keep a `schedule` trigger"));
+        .unwrap_or_else(|| panic!("push-ci.yml must keep a `schedule` trigger"));
     assert!(
         schedule.iter().any(|entry| get(entry, "cron")
             .as_str()
@@ -149,13 +194,51 @@ fn ci_workflow_has_schedule_and_dispatch_triggers() {
     );
     assert!(
         find(triggers, "workflow_dispatch").is_some(),
-        "ci.yml must keep a workflow_dispatch trigger"
+        "push-ci.yml must keep a workflow_dispatch trigger"
+    );
+}
+
+#[test]
+fn all_workflows_pin_third_party_actions_to_full_shas() {
+    let mut pinned = 0;
+    for path in workflow_files() {
+        let workflow = load_yaml(&path);
+        for (_, job) in get(&workflow, "jobs")
+            .as_hash()
+            .expect("jobs must be a mapping")
+        {
+            for step in get(job, "steps").as_vec().expect("steps must be a list") {
+                let Some(uses) = find(step, "uses").and_then(Yaml::as_str) else {
+                    continue; // run-only step, no action reference
+                };
+                if uses.starts_with("./") {
+                    continue; // not a third-party action reference
+                }
+                let (repo, version) = uses
+                    .split_once('@')
+                    .unwrap_or_else(|| panic!("`uses: {uses}` has no @ pin"));
+                assert!(
+                    !repo.is_empty() && !version.is_empty(),
+                    "`uses: {uses}` is not a usable pin"
+                );
+                assert!(
+                    version.len() == 40 && version.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "`uses: {uses}` in {} must pin a full 40-hex commit SHA, got `{version}`",
+                    path.display()
+                );
+                pinned += 1;
+            }
+        }
+    }
+    assert!(
+        pinned >= 3,
+        "expected several pinned actions across the workflows, found {pinned}"
     );
 }
 
 #[test]
 fn release_workflow_build_matrix_is_linux_and_windows_only() {
-    let release = release_yaml();
+    let release = load_workflow("release.yml");
     let jobs = get(&release, "jobs");
     let build = get(jobs, "build");
     let matrix = get(get(build, "strategy"), "matrix");
@@ -183,6 +266,20 @@ fn release_workflow_build_matrix_is_linux_and_windows_only() {
     assert!(
         !targets.iter().any(|target| target.contains("apple-darwin")),
         "release build matrix must not contain an apple-darwin target"
+    );
+}
+
+#[test]
+fn release_workflow_publishes_only_for_valid_version_tags() {
+    let release = load_workflow("release.yml");
+    let publish = get(get(&release, "jobs"), "publish");
+    let publish_if = find(publish, "if")
+        .and_then(Yaml::as_str)
+        .expect("the publish job must be gated by an `if` condition");
+    assert!(
+        publish_if.contains("is-tag == 'true'"),
+        "publishing must be gated on the version job's tag-push output so \
+         workflow_dispatch dry runs never publish, got: {publish_if}"
     );
 }
 

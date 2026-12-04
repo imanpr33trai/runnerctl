@@ -21,18 +21,25 @@ and the conventions in `AGENTS.md`.
 
 Five crates under `crates/`:
 
-- `crates/runnerctl/` — the `runnerctl` binary; `src/main.rs` loads the
-  config, initializes the JSON `tracing` subscriber (controlled by
-  `RUST_LOG`) and delegates to `runnerctl_cli::run()`, returning
-  `runnerctl_error::Result<()>` so failures print to stderr and exit
-  non-zero.
+- `crates/runnerctl/` — the `runnerctl` binary; `src/main.rs` parses the
+  CLI, initializes the JSON `tracing` subscriber (controlled by `RUST_LOG`;
+  the global `--quiet`/`-q` and `--json` flags force level `error`) and
+  delegates to `runnerctl_cli::run_cli()`, returning
+  `runnerctl_error::Result<()>` so failures print an error message on stderr
+  and exit with the error class's code (see Error handling).
 - `crates/runnerctl-cli/` — `clap` command parsing and the `run()` entry
   point in `src/lib.rs`: the `github` group with `auth login|status|logout`
   and `repo list`, executed on a `tokio` runtime; the `ssh` group with
   `ssh profile add|list|show|remove` for managing SSH connection profiles,
   executed synchronously; the `fleet` group with `fleet create|list|inspect`
-  for managing runner fleets; the `tui` subcommand, run on a `tokio`
-  runtime, launches the interactive terminal UI.
+  for managing runner fleets; the `config` group with
+  `config init|validate|show` for the config file; the `doctor` command with
+  environment diagnostics (optional `--online` token validation); the
+  `completions <bash|zsh|fish>` subcommand generating shell completion
+  scripts via `clap_complete`; and the `tui` subcommand, run on a `tokio`
+  runtime, launching the interactive terminal UI. The global `--json` flag
+  makes every non-TUI, non-completions command print one compact
+  machine-readable JSON document on stdout instead of human text.
 - `crates/runnerctl-domain/` — core types and configuration:
   - `src/lib.rs` — library root exposing the public modules and re-exporting
     the key types.
@@ -84,6 +91,24 @@ A shared error crate `crates/runnerctl-error/` (thiserror) implementing
 `std::error::Error`; `main` returns `runnerctl_error::Result<()>`, so the
 runtime maps it to a message on stderr and a non-zero exit code. No panics on
 expected input paths.
+
+Exit codes are pinned per error class by `Error::exit_code()` and
+`Error::class()`:
+
+| code | class (`class()`) | variants |
+|---|---|---|
+| 0 | — | success |
+| 1 | `general` | `Io`, `Cli`, `Context`, and doctor reporting failed checks |
+| 2 | — | clap usage errors (clap's own) |
+| 10 | `config` | `ConfigIo`, `ConfigParse`, `ConfigWrite`, `Dirs` |
+| 11 | `registry` | `RegistryIo`, `RegistryParse`, `RegistryWrite`, `Store` |
+| 12 | `not_found` | `NotFound` |
+
+With the global `--json` flag, every non-TUI, non-completions command prints
+exactly one compact JSON document on stdout; on failure, main instead prints
+exactly one JSON error object `{"error":{"code":"<class>","message":"…"}}` on
+stderr and exits with the class's code. Clap's own usage errors always stay
+human on stderr with exit 2.
 
 ## Testing
 

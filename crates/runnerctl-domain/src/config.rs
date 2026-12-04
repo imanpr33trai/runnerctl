@@ -19,7 +19,7 @@ pub struct Config {
 
 impl Config {
     /// Path of the single config file: `~/.config/runnerctl/config.toml`.
-    fn path() -> Result<PathBuf> {
+    pub fn path() -> Result<PathBuf> {
         let dir = dirs::config_dir().ok_or(Error::Dirs)?;
         Ok(dir.join("runnerctl").join("config.toml"))
     }

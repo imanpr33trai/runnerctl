@@ -44,6 +44,41 @@ macOS appears in the cross-platform matrix for compatibility validation
 only; **macOS is not a release target** and the release pipeline's
 verification fails if a macOS asset ever appears.
 
+## Required checks (repo settings, owner action)
+
+Making the PR CI checks *required* is a repository-settings change that
+needs admin access; the pipelines are built for it but it cannot be applied
+from CI itself. A repo admin can enforce it with:
+
+```bash
+# one-time: get the check names from any PR CI run, then
+gh api repos/imanpr33trai/runnerctl/branches/Singh/protection -X PUT \
+  --input - <<'JSON'
+{
+  "required_status_checks": {
+    "strict": true,
+    "contexts": [
+      "Lint workflows (actionlint)",
+      "Quality gates (fmt, check, clippy, test, build)",
+      "Release build (--workspace --release --locked)",
+      "Cross-platform build & test (ubuntu-24.04-arm)",
+      "Cross-platform build & test (macos-latest)",
+      "Cross-platform build & test (macos-15-intel)",
+      "Cross-platform build & test (windows-latest)",
+      "Dependency audit (cargo-audit)"
+    ]
+  },
+  "enforce_admins": true,
+  "required_pull_request_reviews": {"required_approving_review_count": 1},
+  "restrictions": null
+}
+JSON
+```
+
+With that in place, a failing PR CI check blocks merging. The check names
+come from the `name:` fields on the jobs in `pr-ci.yml`; adjust them
+together if job names ever change.
+
 ## Security posture
 
 - Every workflow and the publish job declare explicit least-privilege

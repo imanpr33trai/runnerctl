@@ -8,7 +8,7 @@ name: Release
 # Archive name pattern: runnerctl-vX.Y.Z-<target>.tar.gz, except
 # x86_64-pc-windows-msvc which produces runnerctl-vX.Y.Z-<target>.zip.
 # Every archive carries the binary, README.md and release-notes.md, and a
-# single SHA256SUMS manifest covers all five archives.
+# single SHA256SUMS manifest covers all three archives.
 
 on:
   push:
@@ -115,10 +115,6 @@ jobs:
             os: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-          - target: aarch64-apple-darwin
-            os: macos-latest
           - target: x86_64-pc-windows-msvc
             os: windows-latest
     env:
@@ -141,7 +137,7 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
 
-      - name: Package (Linux/macOS)
+      - name: Package (Linux)
         if: runner.os != 'Windows'
         run: |
           set -euo pipefail
@@ -157,7 +153,7 @@ jobs:
           ( cd dist && sha256sum "${archive}" > "sha256-${TARGET}.txt" )
           rm -rf "dist/${staging}"
 
-      - name: Verify archive (Linux/macOS)
+      - name: Verify archive (Linux)
         if: runner.os != 'Windows'
         run: |
           set -euo pipefail
@@ -260,7 +256,7 @@ jobs:
           cat dist/sha256-*.txt > SHA256SUMS
           echo "SHA256SUMS:"
           cat SHA256SUMS
-          expected=5
+          expected=3
           count="$(wc -l < SHA256SUMS)"
           if [ "${count}" -ne "${expected}" ]; then
             echo "::error::Expected ${expected} archive checksums, found ${count}"

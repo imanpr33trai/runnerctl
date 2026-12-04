@@ -2,13 +2,32 @@ name: Release
 
 # Multi-platform release pipeline. Runs only for `v*` tag pushes (which
 # publish a GitHub Release) and for manual `workflow_dispatch` (a dry-run
-# that exercises gates, build and packaging but never publishes). Ordinary
-# pushes and PRs are handled by ci.yml, never by this workflow.
+# that exercises gates, build, packaging and checksums but never publishes).
+# Ordinary pushes and PRs are handled by pr-ci.yml and push-ci.yml, never by
+# this workflow. See docs/CICD.md for the pipeline split and release runbook.
+#
+# Publishing policy:
+# - Only a tag push whose name matches `vX.Y.Z` AND the `[workspace.package]`
+#   version in the root Cargo.toml reaches the publish job (guarded by the
+#   `version` job's outputs; manual dispatch sets is-tag=false).
+# - The release is created as a draft, assets are uploaded and verified, and
+#   only then is the draft flipped to published — an incomplete or corrupt
+#   asset set can never become publicly visible.
+# - Reruns are idempotent: an existing release is reused and `--clobber`
+#   replaces its assets; post-publish verification asserts the exact asset set.
+# - Exactly three platform archives plus one SHA256SUMS manifest are
+#   published. macOS is deliberately not a release target; the verification
+#   step fails if a macOS asset ever appears.
 #
 # Archive name pattern: runnerctl-vX.Y.Z-<target>.tar.gz, except
 # x86_64-pc-windows-msvc which produces runnerctl-vX.Y.Z-<target>.zip.
 # Every archive carries the binary, README.md and release-notes.md, and a
 # single SHA256SUMS manifest covers all three archives.
+#
+# Security posture: the workflow-level token is `contents: read`; only the
+# publish job elevates to `contents: write`. Every third-party action is
+# pinned to a full 40-char commit SHA (the resolved version is noted in a
+# comment) — upgrade by bumping the SHA together with the comment.
 
 on:
   push:
@@ -26,12 +45,13 @@ jobs:
   version:
     name: Guard version and prepare notes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
       is-tag: ${{ steps.resolve.outputs.is-tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Resolve and guard version
         id: resolve
@@ -83,7 +103,7 @@ jobs:
           fi
 
       - name: Upload release notes artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-notes
           path: release-notes.md
@@ -92,12 +112,13 @@ jobs:
   gates:
     name: Quality gates
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-gates-${{ hashFiles('**/Cargo.lock') }}
       - name: Run quality gates
@@ -107,6 +128,7 @@ jobs:
     name: Build ${{ matrix.target }}
     needs: [version, gates]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -121,16 +143,16 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Download release notes
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-notes
 
@@ -167,6 +189,7 @@ jobs:
                       "${extract_dir}/release-notes.md"; do
             test -f "verify/${file}"
           done
+          test -x "verify/${extract_dir}/runnerctl"
           version_output="$("./verify/${extract_dir}/runnerctl" --version)"
           echo "${version_output}"
           "./verify/${extract_dir}/runnerctl" --help > /dev/null
@@ -217,7 +240,7 @@ jobs:
           }
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-${{ matrix.target }}
           path: |
@@ -225,11 +248,67 @@ jobs:
             dist/sha256-${{ matrix.target }}.txt
           if-no-files-found: error
 
+  bundle:
+    name: Bundle archives and checksums
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      IS_TAG: ${{ needs.version.outputs.is-tag }}
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: build-*
+          path: dist
+          merge-multiple: true
+
+      - name: Assemble and verify SHA256SUMS
+        run: |
+          set -euo pipefail
+          ls -l dist
+          cat dist/sha256-*.txt > SHA256SUMS
+          expected=3
+          count="$(wc -l < SHA256SUMS)"
+          if [ "${count}" -ne "${expected}" ]; then
+            echo "::error::Expected ${expected} archive checksums, found ${count}"
+            exit 1
+          fi
+          echo "SHA256SUMS:"
+          cat SHA256SUMS
+          ( cd dist && sha256sum -c ../SHA256SUMS )
+
+      - name: Upload checksums artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sha256sums
+          path: SHA256SUMS
+          if-no-files-found: error
+
+      - name: Write bundle summary
+        run: |
+          {
+            if [ "${IS_TAG}" = "true" ]; then
+              echo "## Release ${TAG} bundle"
+            else
+              echo "## Dry-run bundle (workflow_dispatch; nothing will be published)"
+            fi
+            echo ""
+            echo "Workspace version \`${VERSION}\`; expected archives:"
+            echo ""
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
   publish:
     name: Publish release
-    needs: [version, build]
-    if: ${{ needs.version.outputs.is-tag == 'true' }}
+    needs: [version, bundle]
+    if: needs.version.outputs.is-tag == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
@@ -238,14 +317,19 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: build-*
           path: dist
           merge-multiple: true
 
+      - name: Download checksums
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sha256sums
+
       - name: Download release notes
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-notes
 
@@ -253,18 +337,14 @@ jobs:
         run: |
           set -euo pipefail
           ls -l dist
-          cat dist/sha256-*.txt > SHA256SUMS
-          echo "SHA256SUMS:"
-          cat SHA256SUMS
-          expected=3
           count="$(wc -l < SHA256SUMS)"
-          if [ "${count}" -ne "${expected}" ]; then
-            echo "::error::Expected ${expected} archive checksums, found ${count}"
+          if [ "${count}" -ne 3 ]; then
+            echo "::error::Expected 3 archive checksums, found ${count}"
             exit 1
           fi
           ( cd dist && sha256sum -c ../SHA256SUMS )
 
-      - name: Create release if absent
+      - name: Create draft release if absent
         run: |
           set -euo pipefail
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
@@ -272,6 +352,7 @@ jobs:
           else
             gh release create "${TAG}" \
               --repo "${GITHUB_REPOSITORY}" \
+              --draft \
               --title "runnerctl ${VERSION}" \
               --notes-file release-notes.md
           fi
@@ -284,10 +365,60 @@ jobs:
             dist/runnerctl-v${VERSION}-*.zip \
             SHA256SUMS
 
-      - name: Re-verify published assets
+      - name: Verify draft release assets
         run: |
           set -euo pipefail
           rm -rf published
           mkdir published
           gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir published --clobber
           ( cd published && sha256sum -c SHA256SUMS )
+          release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
+          names="$(printf '%s\n' "${release_json}" | jq -r '.assets[].name' | sort)"
+          expected="$(printf '%s\n' \
+            "runnerctl-v${VERSION}-aarch64-unknown-linux-gnu.tar.gz" \
+            "runnerctl-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            "runnerctl-v${VERSION}-x86_64-pc-windows-msvc.zip" \
+            "SHA256SUMS" | sort)"
+          if [ "${names}" != "${expected}" ]; then
+            echo "::error::Release asset set does not match the expected three archives plus SHA256SUMS"
+            echo "Expected:"; echo "${expected}"
+            echo "Found:"; echo "${names}"
+            exit 1
+          fi
+          if printf '%s\n' "${names}" | grep -Eiq 'darwin|macos|apple'; then
+            echo "::error::macOS assets must never be published"
+            exit 1
+          fi
+          release_tag="$(printf '%s\n' "${release_json}" | jq -r '.tag_name')"
+          if [ "${release_tag}" != "${TAG}" ]; then
+            echo "::error::Release tag mismatch: '${release_tag}' != '${TAG}'"
+            exit 1
+          fi
+
+      - name: Publish the release
+        run: gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false
+
+      - name: Verify public release
+        run: |
+          set -euo pipefail
+          rm -rf public
+          mkdir public
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir public --clobber
+          ( cd public && sha256sum -c SHA256SUMS )
+
+      - name: Write release summary
+        run: |
+          {
+            echo "## Release ${TAG} published"
+            echo ""
+            echo "| Asset |"
+            echo "|---|"
+            printf '%s\n' "runnerctl-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+              "runnerctl-v${VERSION}-aarch64-unknown-linux-gnu.tar.gz" \
+              "runnerctl-v${VERSION}-x86_64-pc-windows-msvc.zip" \
+              "SHA256SUMS" | while read -r asset; do echo "| ${asset} |"; done
+            echo ""
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"

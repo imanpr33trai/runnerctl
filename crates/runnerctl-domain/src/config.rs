@@ -26,8 +26,16 @@ impl Config {
 
     /// Loads the config file, returning an empty config if it does not exist.
     pub fn load() -> Result<Config> {
-        let path = Self::path()?;
-        match std::fs::read_to_string(&path) {
+        Self::load_from(&Self::path()?)
+    }
+
+    /// Loads a config from an explicit path. Same rules as [`Config::load`]:
+    /// a missing file yields the default config, a broken one an error.
+    ///
+    /// Exists so tests can exercise the load/parse behavior without relying
+    /// on `HOME` redirection, which `dirs::config_dir()` ignores on Windows.
+    pub fn load_from(path: &std::path::Path) -> Result<Config> {
+        match std::fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text).map_err(Error::ConfigParse),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
             Err(e) => Err(Error::ConfigIo(e)),
@@ -49,9 +57,13 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssh::SshProfile;
     use crate::test_support::env_lock;
-    use std::path::PathBuf;
+
+    // The `SshProfile` round-trip tests below are `cfg(not(windows))` (they
+    // rely on `HOME` redirection, which `dirs` ignores on Windows), so scope
+    // their imports the same way instead of warning as unused on Windows.
+    #[cfg(not(target_os = "windows"))]
+    use crate::ssh::SshProfile;
 
     fn set_home(dir: &std::path::Path) {
         // SAFETY: the shared env_lock mutex serializes all tests that touch these vars.
@@ -113,6 +125,7 @@ mod tests {
     #[test]
     #[cfg(not(target_os = "windows"))]
     fn save_load_round_trip_with_ssh_profiles() {
+        use std::path::PathBuf;
         let _guard = env_lock().lock().unwrap();
         let dir = std::env::temp_dir().join(format!("runnerctl-test-ssh-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

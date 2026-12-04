@@ -959,12 +959,19 @@ fn run_config_show(json: bool) -> Result<()> {
 }
 
 /// Doctor check: the config file exists and parses.
+///
+/// Resolves the config location with [`Config::path`] and delegates to
+/// [`check_config_file_at`], which carries the actual checks.
 fn check_config_file() -> DoctorCheck {
-    let path = match Config::path() {
-        Ok(path) => path,
-        Err(err) => return DoctorCheck::fail("config_file", err.to_string()),
-    };
-    match std::fs::read_to_string(&path) {
+    match Config::path() {
+        Ok(path) => check_config_file_at(&path),
+        Err(err) => DoctorCheck::fail("config_file", err.to_string()),
+    }
+}
+
+/// Doctor check for a config file at an explicit path: it exists and parses.
+fn check_config_file_at(path: &std::path::Path) -> DoctorCheck {
+    match std::fs::read_to_string(path) {
         Ok(text) => match toml::from_str::<Config>(&text) {
             Ok(_) => DoctorCheck::ok("config_file", path.display().to_string()),
             // `message()` only, never the raw `Display`: the parser's error
@@ -1616,45 +1623,34 @@ mod tests {
         assert_eq!(check["detail"], "/tmp/config.toml");
     }
 
-    /// One lock serializing every test in this module that mutates the process
-    /// environment (`HOME`, `XDG_CONFIG_HOME`), mirroring the domain crate's
-    /// `test_support::env_lock` pattern.
-    fn env_lock() -> &'static std::sync::Mutex<()> {
-        static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-        LOCK.get_or_init(|| std::sync::Mutex::new(()))
-    }
-
-    fn set_config_home(dir: &std::path::Path) {
-        // SAFETY: the shared env_lock mutex serializes all tests that touch these vars.
-        unsafe { std::env::set_var("HOME", dir) };
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.join("xdg")) };
-    }
-
-    fn temp_home(tag: &str) -> std::path::PathBuf {
+    /// An isolated config path under a fresh temp directory.
+    ///
+    /// Tests pass explicit paths to `check_config_file_at`,
+    /// `validate_config_file` and `Config::load_from` instead of redirecting
+    /// `HOME`: on Windows `dirs::config_dir()` resolves from the real user
+    /// profile and ignores the environment, so env-based isolation would
+    /// silently no-op there and race on the real `%APPDATA%` config.
+    fn temp_config_path(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("runnerctl-cli-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        dir
+        dir.join("config.toml")
     }
 
-    fn write_config(text: &str) -> std::path::PathBuf {
-        let path = Config::path().unwrap();
+    fn write_config(path: &std::path::Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, text).unwrap();
-        path
+        std::fs::write(path, text).unwrap();
     }
 
     #[test]
     fn doctor_config_file_check_reports_missing_broken_and_valid() {
-        let _guard = env_lock().lock().unwrap();
-        let dir = temp_home("doctor-config");
-        set_config_home(&dir);
+        let path = temp_config_path("doctor-config");
 
-        let missing = check_config_file();
+        let missing = check_config_file_at(&path);
         assert_eq!(missing.status, "fail");
         assert!(missing.detail.contains("config init"), "{}", missing.detail);
 
-        let path = write_config("not valid toml =");
-        let broken = check_config_file();
+        write_config(&path, "not valid toml =");
+        let broken = check_config_file_at(&path);
         assert_eq!(broken.status, "fail");
         assert!(
             broken.detail.contains(&path.display().to_string()),
@@ -1662,16 +1658,15 @@ mod tests {
             broken.detail
         );
 
-        write_config("default_profile = \"linux\"\n");
-        let valid = check_config_file();
+        write_config(&path, "default_profile = \"linux\"\n");
+        let valid = check_config_file_at(&path);
         assert_eq!(valid.status, "ok", "{}", valid.detail);
 
-        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
     #[test]
     fn doctor_ssh_profiles_check_covers_empty_and_invalid() {
-        let _guard = env_lock().lock().unwrap();
         let empty_config = Config::default();
         let empty = check_ssh_profiles(&empty_config);
         assert_eq!(empty.status, "ok");
@@ -1719,35 +1714,28 @@ mod tests {
 
     #[test]
     fn validate_config_file_distinguishes_missing_broken_and_valid() {
-        let _guard = env_lock().lock().unwrap();
-        let dir = temp_home("validate-config");
-        set_config_home(&dir);
-        let path = Config::path().unwrap();
+        let path = temp_config_path("validate-config");
 
         assert!(!validate_config_file(&path).unwrap());
 
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "not valid toml =").unwrap();
+        write_config(&path, "not valid toml =");
         assert!(validate_config_file(&path).is_err());
 
-        std::fs::write(&path, "").unwrap();
+        write_config(&path, "");
         assert!(validate_config_file(&path).unwrap());
 
-        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
     #[test]
     fn broken_config_on_token_line_never_echoes_the_token() {
-        let _guard = env_lock().lock().unwrap();
-        let dir = temp_home("token-leak");
-        set_config_home(&dir);
         // Unterminated string: the parse error's span covers the token line,
         // so a raw `toml::de::Error` Display would echo the token value.
-        write_config("github_token = \"ghp_SECRETTOKEN123");
-        let path = Config::path().unwrap();
+        let path = temp_config_path("token-leak");
+        write_config(&path, "github_token = \"ghp_SECRETTOKEN123");
 
         // Doctor's config_file detail names the file and problem, not the line.
-        let check = check_config_file();
+        let check = check_config_file_at(&path);
         assert_eq!(check.status, "fail");
         assert!(
             check.detail.contains(&path.display().to_string()),
@@ -1761,13 +1749,13 @@ mod tests {
         assert!(err.contains("does not parse"), "{err}");
         assert!(!err.contains("SECRETTOKEN123"), "{err}");
 
-        // `Config::load()`'s error Display (the `--json` error object, `config
-        // show`'s stderr and doctor's "config could not be loaded" details all
-        // render it).
-        let err = Config::load().unwrap_err().to_string();
+        // `Config::load_from()`'s error Display (the `--json` error object,
+        // `config show`'s stderr and doctor's "config could not be loaded"
+        // details all render it).
+        let err = Config::load_from(&path).unwrap_err().to_string();
         assert!(err.starts_with("config parse error:"), "{err}");
         assert!(!err.contains("SECRETTOKEN123"), "{err}");
 
-        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 }

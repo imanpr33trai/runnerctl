@@ -204,7 +204,7 @@ jobs:
           # Verify both archives contain exactly one file: runnerctl
           echo "=== Verifying tar.gz ==="
           tar -tzf "dist/${tar_archive}"
-          tar_count=$(tar -tzf "dist/${tar_archive}" | wc -l)
+          tar_count=$(tar -tzf "dist/${tar_archive}" | grep -v '/$' | wc -l)
           if [ "${tar_count}" -ne 1 ]; then
             echo "::error::tar.gz archive must contain exactly 1 file, found ${tar_count}"
             exit 1
@@ -280,7 +280,7 @@ jobs:
           test -f "verify_tar/runnerctl-v${VERSION}-${TARGET}/runnerctl"
           test -x "verify_tar/runnerctl-v${VERSION}-${TARGET}/runnerctl"
           # Ensure only runnerctl exists
-          tar_count=$(tar -tzf "dist/${tar_archive}" | wc -l)
+          tar_count=$(tar -tzf "dist/${tar_archive}" | grep -v '/$' | wc -l)
           if [ "${tar_count}" -ne 1 ]; then
             echo "::error::tar.gz must contain exactly 1 file"
             exit 1

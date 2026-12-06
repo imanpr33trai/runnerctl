@@ -24,9 +24,9 @@ separate triggers and permissions:
   audit; the build jobs are gated off with `if: github.event_name != 'schedule'`.
   A `summary` job writes a per-job results table to the run's job summary.
   Tag pushes are not a trigger (the `branches:` filter excludes them).
-- **Release CD** builds, verifies and publishes the release assets. Only a
+- **Release CD** builds, verifies and publishes the release asset. Only a
   `vX.Y.Z` tag push reaches the publish job; a manual `workflow_dispatch`
-  run is a dry-run that performs the identical build/package/checksum stages
+  run is a dry-run that performs the identical build/checksum stages
   and uploads workflow artifacts for inspection, but never publishes.
 
 ## Shared validation jobs (PR CI and Push CI)
@@ -110,19 +110,18 @@ together if job names ever change.
 2. **`gates`** — `factory/checks.sh` quality gates.
 3. **`build`** — single native job for `x86_64-unknown-linux-gnu`
    (ubuntu-latest). Builds `cargo build --release --locked --target x86_64-unknown-linux-gnu`,
-   packages both `.tar.gz` and `.zip` archives from the same binary, verifies
-   each archive contains exactly one file (`runnerctl`), runs `--version`/`--help`
-   smoke tests, and generates per-archive SHA256 checksums.
-4. **`bundle`** — assembles the single `SHA256SUMS` manifest, asserts it has
-   exactly two entries, and verifies both archives against it. Runs on
-   dry-runs too, so a manual run yields inspectable archives + checksums.
-   Also re-verifies each archive's contents.
+   copies the raw binary to the versioned asset name, runs `--version`/`--help`
+   smoke tests, and generates `SHA256SUMS` for the raw binary.
+4. **`bundle`** — verifies the `SHA256SUMS` manifest, asserts it has
+   exactly one entry, and verifies the binary against it. Runs on
+   dry-runs too, so a manual run yields an inspectable binary + checksums.
+   Also re-verifies the binary's contents and functionality.
 5. **`publish`** (tag pushes only, `contents: write`) — re-verifies the
-   checksums, creates the release **as a draft**, uploads the two archives
+   checksum, creates the release **as a draft**, uploads the raw binary
    plus `SHA256SUMS` (`--clobber`, so reruns are idempotent), then verifies
-   the draft: exact expected asset set (two archives + SHA256SUMS), no
-   non-Linux-x86_64 assets, tag consistency, checksums re-checked after
-   download, and binary executes correctly from both archives. Only then
+   the draft: exact expected asset set (raw binary + SHA256SUMS), no
+   non-Linux-x86_64 or archive assets, tag consistency, checksum re-checked
+   after download, and binary executes correctly. Only then
    flips the draft to published and re-verifies public visibility. A job
    summary lists the published assets.
 
@@ -207,17 +206,17 @@ Findings at commit `4df3b4` (merge of PR #40), run
    history (`fetch-depth: 0` + `git log` between tags), keeping the whole
    pre-publish pipeline read-only. No release was created by the failed run.
 
-**2026-12-06 Update — Simplified to Linux x86_64 only:**
+**2026-12-06 Update — Raw binary release:**
 
-The release pipeline was further simplified to build only Linux x86_64
-(`x86_64-unknown-linux-gnu`). The previous matrix included ARM64 Linux and
-Windows x86_64, but the project's primary use case is Linux x86_64 runners.
-This change:
+The release pipeline was changed to publish the raw Linux x86_64 binary
+directly instead of tar.gz/zip archives:
 
-- Reduces build time and complexity
-- Produces two archive formats (.tar.gz and .zip) from the same binary
-- Archives contain only the binary (no README, no release notes)
-- SHA256SUMS contains exactly two entries
+- Builds once with `cargo build --release --locked --target x86_64-unknown-linux-gnu`
+- Copies the compiled `runnerctl` executable to `runnerctl-vX.Y.Z-x86_64-unknown-linux-gnu`
+- Preserves executable permissions
+- Uploads the raw binary directly as a GitHub Release asset (no tar/zip)
+- SHA256SUMS contains exactly one entry for the raw binary
+- No archive creation, extraction, or archive-content checks
 
 `crates/runnerctl/tests/workflow_yaml.rs` encodes the invariants above as
 regression tests (permissions, triggers, pinning, matrix, publish gating).

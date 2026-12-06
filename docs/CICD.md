@@ -10,7 +10,7 @@ the audit (2026-12-04) that produced the current architecture.
 |---|---|---|---|---|
 | PR CI | [`.github/workflows/pr-ci.yml`](../.github/workflows/pr-ci.yml) | `pull_request` → `Singh`, manual dispatch | Validation (gates, release build, cross-platform) | No |
 | Push CI | [`.github/workflows/push-ci.yml`](../.github/workflows/push-ci.yml) | `push` to `Singh` / `factory/**` / `ci/**`, nightly schedule, manual dispatch | Validation (gates, release build, cross-platform) | No |
-| Release CD | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | `v*` tag push, manual dispatch (dry-run) | Linux x86_64, Linux ARM64, Windows x86_64 | Yes (tag pushes only) |
+| Release CD | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | `v*` tag push, manual dispatch (dry-run) | Linux x86_64 only | Yes (tag pushes only) |
 
 The three responsibilities are deliberately kept in separate files with
 separate triggers and permissions:
@@ -40,9 +40,9 @@ separate triggers and permissions:
 | `dependency-security` | `cargo audit` (up to 3 attempts with backoff; advisory DB fetches are occasionally flaky). Accepted exceptions live in `.cargo/audit.toml`. |
 | `summary` (push CI only) | Writes the job-results table to the run summary. |
 
-macOS appears in the cross-platform matrix for compatibility validation
-only; **macOS is not a release target** and the release pipeline's
-verification fails if a macOS asset ever appears.
+macOS and Windows appear in the cross-platform matrix for compatibility
+validation only; **they are not release targets** and the release pipeline's
+verification fails if a non-Linux x86_64 asset ever appears.
 
 ## Required checks (repo settings, owner action)
 
@@ -108,22 +108,23 @@ together if job names ever change.
    endpoint needs `contents: write`, which this read-only job must not hold)
    and merged PRs).
 2. **`gates`** — `factory/checks.sh` quality gates.
-3. **`build`** — one native job per target: `x86_64-unknown-linux-gnu`
-   (ubuntu-latest), `aarch64-unknown-linux-gnu` (ubuntu-24.04-arm),
-   `x86_64-pc-windows-msvc` (windows-latest). Each builds
-   `cargo build --release --locked --target <target>`, packages the archive,
-   verifies its contents and runs `--version`/`--help` smoke tests
-   (executed only on a platform that can run the binary).
+3. **`build`** — single native job for `x86_64-unknown-linux-gnu`
+   (ubuntu-latest). Builds `cargo build --release --locked --target x86_64-unknown-linux-gnu`,
+   packages both `.tar.gz` and `.zip` archives from the same binary, verifies
+   each archive contains exactly one file (`runnerctl`), runs `--version`/`--help`
+   smoke tests, and generates per-archive SHA256 checksums.
 4. **`bundle`** — assembles the single `SHA256SUMS` manifest, asserts it has
-   exactly three entries, and verifies every archive against it. Runs on
+   exactly two entries, and verifies both archives against it. Runs on
    dry-runs too, so a manual run yields inspectable archives + checksums.
+   Also re-verifies each archive's contents.
 5. **`publish`** (tag pushes only, `contents: write`) — re-verifies the
-   checksums, creates the release **as a draft**, uploads the three archives
+   checksums, creates the release **as a draft**, uploads the two archives
    plus `SHA256SUMS` (`--clobber`, so reruns are idempotent), then verifies
-   the draft: exact expected asset set, no macOS assets, tag consistency,
-   checksums re-checked after download. Only then flips the draft to
-   published and re-verifies public visibility. A job summary lists the
-   published assets.
+   the draft: exact expected asset set (two archives + SHA256SUMS), no
+   non-Linux-x86_64 assets, tag consistency, checksums re-checked after
+   download, and binary executes correctly from both archives. Only then
+   flips the draft to published and re-verifies public visibility. A job
+   summary lists the published assets.
 
 ## Release runbook
 
@@ -150,8 +151,8 @@ gh run watch   # then check the run summary and the uploaded artifacts
   version. Fix the tag or bump `Cargo.toml`; both must agree.
 - *gates fail* — run `factory/checks.sh` locally; the failure is a normal
   quality-gate failure.
-- *a build job fails* — the run summary and the job log show the target;
-  reproduce with `cargo build --release --locked --target <target>`.
+- *build job fails* — the run summary and the job log show the target;
+  reproduce with `cargo build --release --locked --target x86_64-unknown-linux-gnu`.
 - *publish fails at asset verification* — the release stays a **draft** with
   the verified-good assets omitted or the conflicting ones visible; inspect
   the log (it prints expected vs. found asset names), fix the cause, and
@@ -205,6 +206,18 @@ Findings at commit `4df3b4` (merge of PR #40), run
    failed before any build. Fixed by generating notes locally from the git
    history (`fetch-depth: 0` + `git log` between tags), keeping the whole
    pre-publish pipeline read-only. No release was created by the failed run.
+
+**2026-12-06 Update — Simplified to Linux x86_64 only:**
+
+The release pipeline was further simplified to build only Linux x86_64
+(`x86_64-unknown-linux-gnu`). The previous matrix included ARM64 Linux and
+Windows x86_64, but the project's primary use case is Linux x86_64 runners.
+This change:
+
+- Reduces build time and complexity
+- Produces two archive formats (.tar.gz and .zip) from the same binary
+- Archives contain only the binary (no README, no release notes)
+- SHA256SUMS contains exactly two entries
 
 `crates/runnerctl/tests/workflow_yaml.rs` encodes the invariants above as
 regression tests (permissions, triggers, pinning, matrix, publish gating).

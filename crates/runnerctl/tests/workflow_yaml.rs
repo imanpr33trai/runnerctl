@@ -237,35 +237,50 @@ fn all_workflows_pin_third_party_actions_to_full_shas() {
 }
 
 #[test]
-fn release_workflow_build_matrix_is_linux_and_windows_only() {
+fn release_workflow_build_matrix_is_linux_x86_64_only() {
     let release = load_workflow("release.yml");
     let jobs = get(&release, "jobs");
     let build = get(jobs, "build");
-    let matrix = get(get(build, "strategy"), "matrix");
-    let entries = get(matrix, "include")
-        .as_vec()
-        .expect("matrix.include must be a list");
-    let mut targets: Vec<&str> = entries
+    // The build job no longer uses a matrix; it builds a single target.
+    // Verify there is no strategy.matrix on the build job.
+    let strategy = find(build, "strategy");
+    assert!(
+        strategy.is_none() || find(strategy.unwrap(), "matrix").is_none(),
+        "build job must not have a strategy.matrix; it builds x86_64-unknown-linux-gnu only"
+    );
+    // Verify the target is set via env
+    let env = get(build, "env");
+    let target = get(env, "TARGET")
+        .as_str()
+        .expect("TARGET must be a string");
+    assert_eq!(
+        target, "x86_64-unknown-linux-gnu",
+        "release build target must be x86_64-unknown-linux-gnu"
+    );
+    // Verify the build job's runs-on is ubuntu-latest (not a matrix)
+    let runs_on = get(build, "runs-on")
+        .as_str()
+        .expect("runs-on must be a string");
+    assert_eq!(
+        runs_on, "ubuntu-latest",
+        "build job must run on ubuntu-latest only"
+    );
+    // Verify the rust-toolchain step targets only x86_64-unknown-linux-gnu
+    let steps = get(build, "steps").as_vec().expect("steps must be a list");
+    let toolchain_step = steps
         .iter()
-        .map(|entry| {
-            get(entry, "target")
-                .as_str()
-                .expect("matrix entry must have a string `target`")
+        .find(|step| {
+            find(step, "uses").and_then(Yaml::as_str)
+                == Some("dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca")
         })
-        .collect();
-    targets.sort_unstable();
+        .expect("rust-toolchain step must exist");
+    let targets = find(toolchain_step, "with")
+        .and_then(|w| find(w, "targets"))
+        .and_then(Yaml::as_str);
     assert_eq!(
         targets,
-        vec![
-            "aarch64-unknown-linux-gnu",
-            "x86_64-pc-windows-msvc",
-            "x86_64-unknown-linux-gnu",
-        ],
-        "release build matrix must contain exactly the Linux and Windows targets"
-    );
-    assert!(
-        !targets.iter().any(|target| target.contains("apple-darwin")),
-        "release build matrix must not contain an apple-darwin target"
+        Some("x86_64-unknown-linux-gnu"),
+        "rust-toolchain step must target only x86_64-unknown-linux-gnu"
     );
 }
 

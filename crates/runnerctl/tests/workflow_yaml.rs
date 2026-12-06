@@ -324,3 +324,78 @@ fn dependabot_covers_cargo_and_github_actions() {
         "dependabot must cover the github-actions ecosystem, got {ecosystems:?}"
     );
 }
+
+#[test]
+fn release_workflow_publishes_raw_binary_not_archives() {
+    let release = load_workflow("release.yml");
+    let jobs = get(&release, "jobs");
+
+    // Build job should not create tar.gz or zip
+    let build = get(jobs, "build");
+    let steps = get(build, "steps").as_vec().expect("steps must be a list");
+    for step in steps {
+        let run = find(step, "run").and_then(Yaml::as_str).unwrap_or("");
+        assert!(
+            !run.contains("tar -czf") && !run.contains("tar.gz") && !run.contains(".zip"),
+            "build job must not create tar.gz or zip archives, found in step: {run}"
+        );
+    }
+
+    // Bundle job should verify single binary checksum (not two archives)
+    let bundle = get(jobs, "bundle");
+    let bundle_steps = get(bundle, "steps").as_vec().expect("steps must be a list");
+    let mut found_single_checksum = false;
+    for step in bundle_steps {
+        let run = find(step, "run").and_then(Yaml::as_str).unwrap_or("");
+        if run.contains("expected=1") || run.contains("Expected 1") {
+            found_single_checksum = true;
+        }
+        // Should not verify archive contents
+        assert!(
+            !run.contains("tar -tzf") && !run.contains("unzip -l"),
+            "bundle job must not verify archive contents, found in step: {run}"
+        );
+    }
+    assert!(
+        found_single_checksum,
+        "bundle job must verify single binary checksum"
+    );
+
+    // Publish job should upload raw binary + SHA256SUMS (not archives)
+    let publish = get(jobs, "publish");
+    let publish_steps = get(publish, "steps")
+        .as_vec()
+        .expect("steps must be a list");
+    let mut found_raw_upload = false;
+    for step in publish_steps {
+        let run = find(step, "run").and_then(Yaml::as_str).unwrap_or("");
+        if run.contains("gh release upload") {
+            assert!(
+                run.contains("x86_64-unknown-linux-gnu")
+                    && !run.contains(".tar.gz")
+                    && !run.contains(".zip"),
+                "publish job must upload raw binary, not archives: {run}"
+            );
+            found_raw_upload = true;
+        }
+    }
+    assert!(found_raw_upload, "publish job must upload raw binary asset");
+
+    // Verify no archive asset names in expected asset verification
+    for step in publish_steps {
+        let run = find(step, "run").and_then(Yaml::as_str).unwrap_or("");
+        // Only flag if the step explicitly expects archive assets (not error messages or grep patterns)
+        if run.contains("Expected 2") || run.contains("expected=2") {
+            panic!("publish job must not expect two archive assets: {run}");
+        }
+        // Check for explicit archive asset expectations in expected asset list
+        // (not in error messages or grep patterns that verify absence)
+        if (run.contains("expected=") || run.contains("Expected"))
+            && (run.contains(".tar.gz") || run.contains(".zip"))
+            && !run.contains("grep -Eiq")
+            && !run.contains("error::")
+        {
+            panic!("publish job must not expect archive assets in expected list: {run}");
+        }
+    }
+}

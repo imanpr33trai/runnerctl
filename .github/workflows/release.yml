@@ -27,6 +27,10 @@ name: Release
 # publish job elevates to `contents: write`. Every third-party action is
 # pinned to a full 40-char commit SHA (the resolved version is noted in a
 # comment) — upgrade by bumping the SHA together with the comment.
+#
+# SSH-free validation: no SSH keys, deploy keys, SSH agents, or SSH-related
+# secrets are used in any job. The binary smoke test runs in an isolated
+# temporary HOME to ensure it cannot read the runner user's SSH configuration.
 
 on:
   push:
@@ -174,12 +178,12 @@ jobs:
           test -f "${BINARY}"
           test -x "${BINARY}"
 
-          # Test binary
-          "${BINARY}" --version
-          "${BINARY}" --help > /dev/null
+          # Test binary in isolated HOME (no SSH config access)
+          HOME="$(mktemp -d)" "${BINARY}" --version
+          HOME="$(mktemp -d)" "${BINARY}" --help > /dev/null
 
           # Verify version matches
-          version_output="$("${BINARY}" --version)"
+          version_output="$(HOME="$(mktemp -d)" "${BINARY}" --version)"
           echo "Binary version: ${version_output}"
           case "${version_output}" in
             *"${VERSION}"*) ;;
@@ -251,12 +255,12 @@ jobs:
           # Verify it's a valid ELF executable (accept PIE)
           file "dist/${ASSET}" | grep -q "ELF 64-bit LSB.*executable, x86-64"
 
-          # Test binary functionality
-          "./dist/${ASSET}" --version
-          "./dist/${ASSET}" --help > /dev/null
+          # Test binary functionality in isolated HOME
+          HOME="$(mktemp -d)" "./dist/${ASSET}" --version
+          HOME="$(mktemp -d)" "./dist/${ASSET}" --help > /dev/null
 
           # Verify version matches
-          version_output="$("./dist/${ASSET}" --version)"
+          version_output="$(HOME="$(mktemp -d)" "./dist/${ASSET}" --version)"
           echo "Binary version: ${version_output}"
           case "${version_output}" in
             *"${VERSION}"*) ;;
@@ -387,10 +391,10 @@ jobs:
           mkdir public
           gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir public --clobber
           ( cd public && sha256sum -c SHA256SUMS )
-          # Final verification of binary
+          # Final verification of binary in isolated HOME
           chmod +x "public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu"
-          "./public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu" --version
-          "./public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu" --help > /dev/null
+          HOME="$(mktemp -d)" "./public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu" --version
+          HOME="$(mktemp -d)" "./public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu" --help > /dev/null
 
       - name: Write release summary
         run: |

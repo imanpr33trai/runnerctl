@@ -2,7 +2,7 @@ name: Release
 
 # Linux x86_64-only release pipeline. Runs only for `v*` tag pushes (which
 # publish a GitHub Release) and for manual `workflow_dispatch` (a dry-run
-# that exercises gates, build, packaging and checksums but never publishes).
+# that exercises gates, build, and checksums but never publishes).
 # Ordinary pushes and PRs are handled by pr-ci.yml and push-ci.yml, never by
 # this workflow. See docs/CICD.md for the pipeline split and release runbook.
 #
@@ -15,14 +15,13 @@ name: Release
 #   asset set can never become publicly visible.
 # - Reruns are idempotent: an existing release is reused and `--clobber`
 #   replaces its assets; post-publish verification asserts the exact asset set.
-# - Exactly two archives plus one SHA256SUMS manifest are published.
+# - Exactly one raw binary plus one SHA256SUMS manifest are published.
 #   Only Linux x86_64 is a release target.
 #
-# Archive name pattern:
-#   runnerctl-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz
-#   runnerctl-vX.Y.Z-x86_64-unknown-linux-gnu.zip
-# Both archives contain exactly one file: the `runnerctl` binary.
-# A single SHA256SUMS manifest covers both archives.
+# Asset name pattern:
+#   runnerctl-vX.Y.Z-x86_64-unknown-linux-gnu
+# The asset is the raw ELF executable, not an archive.
+# A single SHA256SUMS manifest covers the raw binary.
 #
 # Security posture: the workflow-level token is `contents: read`; only the
 # publish job elevates to `contents: write`. Every third-party action is
@@ -164,7 +163,7 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --target ${{ env.TARGET }}
 
-      - name: Package archives
+      - name: Prepare raw binary asset
         run: |
           set -euo pipefail
           VERSION="${VERSION}"
@@ -187,55 +186,27 @@ jobs:
             *) echo "::error::--version output does not contain ${VERSION}: ${version_output}"; exit 1 ;;
           esac
 
-          # Create staging directory with only the binary
-          staging="runnerctl-v${VERSION}-${TARGET}"
+          # Create dist directory and copy binary with versioned name
           rm -rf dist
-          mkdir -p "dist/${staging}"
-          cp "${BINARY}" "dist/${staging}/runnerctl"
+          mkdir -p dist
+          ASSET="runnerctl-v${VERSION}-${TARGET}"
+          cp "${BINARY}" "dist/${ASSET}"
+          chmod +x "dist/${ASSET}"
 
-          # Generate tar.gz archive
-          tar_archive="runnerctl-v${VERSION}-${TARGET}.tar.gz"
-          tar -czf "dist/${tar_archive}" -C dist "${staging}"
-
-          # Generate zip archive
-          zip_archive="runnerctl-v${VERSION}-${TARGET}.zip"
-          (cd "dist/${staging}" && zip -q "../../dist/${zip_archive}" runnerctl)
-
-          # Verify both archives contain exactly one file: runnerctl
-          echo "=== Verifying tar.gz ==="
-          tar -tzf "dist/${tar_archive}"
-          tar_count=$(tar -tzf "dist/${tar_archive}" | grep -v '/$' | wc -l)
-          if [ "${tar_count}" -ne 1 ]; then
-            echo "::error::tar.gz archive must contain exactly 1 file, found ${tar_count}"
-            exit 1
-          fi
-
-          echo "=== Verifying zip ==="
-          unzip -l "dist/${zip_archive}"
-          zip_count=$(unzip -l "dist/${zip_archive}" | grep -c "runnerctl$")
-          if [ "${zip_count}" -ne 1 ]; then
-            echo "::error::zip archive must contain exactly 1 file (runnerctl), found ${zip_count}"
-            exit 1
-          fi
-
-          # Generate per-archive checksums
-          (cd dist && sha256sum "${tar_archive}" > "sha256-${tar_archive}.txt")
-          (cd dist && sha256sum "${zip_archive}" > "sha256-${zip_archive}.txt")
-
-          # Cleanup staging
-          rm -rf "dist/${staging}"
+          # Generate SHA256SUMS for the raw binary
+          (cd dist && sha256sum "${ASSET}" > SHA256SUMS)
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-x86_64-unknown-linux-gnu
           path: |
-            dist/runnerctl-v${{ needs.version.outputs.version }}-x86_64-unknown-linux-gnu.*
-            dist/sha256-*.txt
+            dist/runnerctl-v${{ needs.version.outputs.version }}-x86_64-unknown-linux-gnu
+            dist/SHA256SUMS
           if-no-files-found: error
 
   bundle:
-    name: Bundle archives and checksums
+    name: Bundle binary and checksums
     needs: [version, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -251,60 +222,50 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Assemble and verify SHA256SUMS
+      - name: Verify SHA256SUMS
         run: |
           set -euo pipefail
           ls -l dist
-          cat dist/sha256-*.txt > SHA256SUMS
-          expected=2
-          count="$(wc -l < SHA256SUMS)"
+          expected=1
+          count="$(wc -l < dist/SHA256SUMS)"
           if [ "${count}" -ne "${expected}" ]; then
-            echo "::error::Expected ${expected} archive checksums, found ${count}"
+            echo "::error::Expected ${expected} binary checksum, found ${count}"
             exit 1
           fi
           echo "SHA256SUMS:"
-          cat SHA256SUMS
-          ( cd dist && sha256sum -c ../SHA256SUMS )
+          cat dist/SHA256SUMS
+          ( cd dist && sha256sum -c SHA256SUMS )
 
-      - name: Verify archive contents again
+      - name: Verify binary contents
         run: |
           set -euo pipefail
           VERSION="${VERSION}"
           TARGET="x86_64-unknown-linux-gnu"
+          ASSET="runnerctl-v${VERSION}-${TARGET}"
 
-          # Verify tar.gz
-          tar_archive="runnerctl-v${VERSION}-${TARGET}.tar.gz"
-          rm -rf verify_tar
-          mkdir verify_tar
-          tar -xzf "dist/${tar_archive}" -C verify_tar
-          test -f "verify_tar/runnerctl-v${VERSION}-${TARGET}/runnerctl"
-          test -x "verify_tar/runnerctl-v${VERSION}-${TARGET}/runnerctl"
-          # Ensure only runnerctl exists
-          tar_count=$(tar -tzf "dist/${tar_archive}" | grep -v '/$' | wc -l)
-          if [ "${tar_count}" -ne 1 ]; then
-            echo "::error::tar.gz must contain exactly 1 file"
-            exit 1
-          fi
+          test -f "dist/${ASSET}"
+          test -x "dist/${ASSET}"
 
-          # Verify zip
-          zip_archive="runnerctl-v${VERSION}-${TARGET}.zip"
-          rm -rf verify_zip
-          mkdir verify_zip
-          unzip -q "dist/${zip_archive}" -d verify_zip
-          test -f "verify_zip/runnerctl"
-          test -x "verify_zip/runnerctl"
-          # Ensure only runnerctl exists
-          zip_count=$(unzip -l "dist/${zip_archive}" | grep -c "runnerctl$")
-          if [ "${zip_count}" -ne 1 ]; then
-            echo "::error::zip must contain exactly 1 file (runnerctl)"
-            exit 1
-          fi
+          # Verify it's a valid ELF executable
+          file "dist/${ASSET}" | grep -q "ELF 64-bit LSB executable, x86-64"
+
+          # Test binary functionality
+          "./dist/${ASSET}" --version
+          "./dist/${ASSET}" --help > /dev/null
+
+          # Verify version matches
+          version_output="$("./dist/${ASSET}" --version)"
+          echo "Binary version: ${version_output}"
+          case "${version_output}" in
+            *"${VERSION}"*) ;;
+            *) echo "::error::--version output does not contain ${VERSION}: ${version_output}"; exit 1 ;;
+          esac
 
       - name: Upload checksums artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sha256sums
-          path: SHA256SUMS
+          path: dist/SHA256SUMS
           if-no-files-found: error
 
       - name: Write bundle summary
@@ -316,10 +277,10 @@ jobs:
               echo "## Dry-run bundle (workflow_dispatch; nothing will be published)"
             fi
             echo ""
-            echo "Workspace version \`${VERSION}\`; expected archives:"
+            echo "Workspace version \`${VERSION}\`; expected asset:"
             echo ""
             echo '```'
-            cat SHA256SUMS
+            cat dist/SHA256SUMS
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}"
 
@@ -358,8 +319,8 @@ jobs:
           set -euo pipefail
           ls -l dist
           count="$(wc -l < SHA256SUMS)"
-          if [ "${count}" -ne 2 ]; then
-            echo "::error::Expected 2 archive checksums, found ${count}"
+          if [ "${count}" -ne 1 ]; then
+            echo "::error::Expected 1 binary checksum, found ${count}"
             exit 1
           fi
           ( cd dist && sha256sum -c ../SHA256SUMS )
@@ -377,12 +338,11 @@ jobs:
               --notes-file release-notes.md
           fi
 
-      - name: Upload release assets
+      - name: Upload release asset
         run: |
           set -euo pipefail
           gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" --clobber \
-            dist/"runnerctl-v${VERSION}"-*.tar.gz \
-            dist/"runnerctl-v${VERSION}"-*.zip \
+            dist/"runnerctl-v${VERSION}"-x86_64-unknown-linux-gnu \
             SHA256SUMS
 
       - name: Verify draft release assets
@@ -396,18 +356,17 @@ jobs:
           release_json="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json tagName,assets)"
           names="$(printf '%s\n' "${release_json}" | jq -r '.assets[].name' | sort)"
           expected="$(printf '%s\n' \
-            "runnerctl-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
-            "runnerctl-v${VERSION}-x86_64-unknown-linux-gnu.zip" \
+            "runnerctl-v${VERSION}-x86_64-unknown-linux-gnu" \
             "SHA256SUMS" | sort)"
           if [ "${names}" != "${expected}" ]; then
-            echo "::error::Release asset set does not match the expected two archives plus SHA256SUMS"
+            echo "::error::Release asset set does not match the expected raw binary plus SHA256SUMS"
             echo "Expected:"; echo "${expected}"
             echo "Found:"; echo "${names}"
             exit 1
           fi
-          # Ensure no macOS, Windows, or ARM64 assets
-          if printf '%s\n' "${names}" | grep -Eiq 'darwin|macos|apple|windows|aarch64|arm64'; then
-            echo "::error::Non-Linux x86_64 assets must never be published"
+          # Ensure no macOS, Windows, ARM64, or archive assets
+          if printf '%s\n' "${names}" | grep -Eiq 'darwin|macos|apple|windows|aarch64|arm64|\.tar\.gz|\.zip'; then
+            echo "::error::Non-Linux x86_64 or archive assets must never be published"
             exit 1
           fi
           release_tag="$(printf '%s\n' "${release_json}" | jq -r '.tagName')"
@@ -427,12 +386,9 @@ jobs:
           gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir public --clobber
           ( cd public && sha256sum -c SHA256SUMS )
           # Final verification of binary
-          tar -xzf "public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" -C public
-          "./public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu/runnerctl" --version
-          "./public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu/runnerctl" --help > /dev/null
-          unzip -q "public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu.zip" -d public_zip
-          "./public_zip/runnerctl" --version
-          "./public_zip/runnerctl" --help > /dev/null
+          chmod +x "public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu"
+          "./public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu" --version
+          "./public/runnerctl-v${VERSION}-x86_64-unknown-linux-gnu" --help > /dev/null
 
       - name: Write release summary
         run: |
@@ -441,8 +397,7 @@ jobs:
             echo ""
             echo "| Asset |"
             echo "|---|"
-            printf '%s\n' "runnerctl-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
-              "runnerctl-v${VERSION}-x86_64-unknown-linux-gnu.zip" \
+            printf '%s\n' "runnerctl-v${VERSION}-x86_64-unknown-linux-gnu" \
               "SHA256SUMS" | while read -r asset; do echo "| ${asset} |"; done
             echo ""
             echo '```'

@@ -244,10 +244,12 @@ jobs:
           ASSET="runnerctl-v${VERSION}-${TARGET}"
 
           test -f "dist/${ASSET}"
+          # Restore executable bit (artifact download loses it)
+          chmod +x "dist/${ASSET}"
           test -x "dist/${ASSET}"
 
-          # Verify it's a valid ELF executable
-          file "dist/${ASSET}" | grep -q "ELF 64-bit LSB executable, x86-64"
+          # Verify it's a valid ELF executable (accept PIE)
+          file "dist/${ASSET}" | grep -q "ELF 64-bit LSB.*executable, x86-64"
 
           # Test binary functionality
           "./dist/${ASSET}" --version

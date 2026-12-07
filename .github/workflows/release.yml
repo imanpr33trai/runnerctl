@@ -170,8 +170,6 @@ jobs:
       - name: Prepare raw binary asset
         run: |
           set -euo pipefail
-          VERSION="${VERSION}"
-          TARGET="${TARGET}"
           BINARY="target/${TARGET}/release/runnerctl"
 
           # Verify binary exists and is executable
@@ -243,8 +241,6 @@ jobs:
       - name: Verify binary contents
         run: |
           set -euo pipefail
-          VERSION="${VERSION}"
-          TARGET="x86_64-unknown-linux-gnu"
           ASSET="runnerctl-v${VERSION}-${TARGET}"
 
           test -f "dist/${ASSET}"

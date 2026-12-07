@@ -52,7 +52,7 @@ impl<T> Hash for Id<T> {
 impl<T> Id<T> {
     /// Generates a new, unique identifier.
     pub fn new() -> Self {
-        Id(Ulid::new(), PhantomData)
+        Id(Ulid::generate(), PhantomData)
     }
 
     /// Returns the all-zero identifier, useful as a sentinel in tests.

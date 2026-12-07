@@ -6,8 +6,8 @@
 
 The repo is a Cargo workspace (`members = ["crates/*"]`, resolver 2):
 
-- `crates/runnerctl/` — the `runnerctl` binary; `main()` parses the CLI, initializes the JSON `tracing` subscriber (controlled by `RUST_LOG`; the global `--quiet`/`-q` flag forces level `error`) and delegates to `runnerctl_cli`.
-- `crates/runnerctl-cli/` — `clap` command parsing and the `run()` entry point.
+- `crates/runnerctl/` — the `runnerctl` binary; `main()` parses the CLI, initializes the JSON `tracing` subscriber (controlled by `RUST_LOG`; the global `--quiet`/`-q` and `--json` flags force level `error`) and delegates to `runnerctl_cli`.
+- `crates/runnerctl-cli/` — `clap` command parsing and the `run()` entry point: the `config` group (`init`, `validate`, `show`), the `doctor` command and the `completions <bash|zsh|fish>` generator; the global `--json` flag makes every non-TUI command print one machine-readable JSON document.
 - `crates/runnerctl-tui/` — the interactive terminal UI behind `runnerctl tui` (ratatui + crossterm): app shell with a central `Action` dispatch plus the Overview, Fleet, SSH profiles and Repositories screens; GitHub data loads in tokio tasks off the render thread.
 - `crates/runnerctl-domain/` — core domain types (`Runner`, `Job`, `Repository`) plus the SQLite-backed fleet registry: `FleetRegistry` in `src/registry.rs`, persisted via `runnerctl-store` at `~/.local/share/runnerctl/runnerctl.db` (with a one-time import of a legacy `~/.config/runnerctl/fleet.toml`), loaded on startup and written on every mutation (same pattern as `Config`).
 - `crates/runnerctl-store/` — the SQLite storage layer (rusqlite, bundled): `Store` in `src/lib.rs`, a versioned-migration database with `foreign_keys`, integrity checks and transactions; holds the runner rows, an append-only event log (`fleet events`) and the legacy-import flag.
@@ -45,4 +45,4 @@ Each job works in its own git worktree, a full checkout of the repo at `.worktre
 
 ## Documentation
 
-Project discovery, requirements, architecture and tracking docs live in the `docs/` tree and the repo root: `docs/PROJECT_DISCOVERY.md`, `docs/REQUIREMENTS.md`, `docs/architecture/ARCHITECTURE.md`, `docs/decisions/DECISIONS.md`, `IMPLEMENTATION_PLAN.md`, `IMPLEMENTATION_PROGRESS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`, `FINAL_IMPLEMENTATION_REPORT.md`.
+Project discovery, requirements, architecture and tracking docs live in the `docs/` tree and the repo root: `docs/PROJECT_DISCOVERY.md`, `docs/REQUIREMENTS.md`, `docs/architecture/ARCHITECTURE.md`, `docs/decisions/DECISIONS.md`, `docs/CICD.md` (CI/CD pipelines and release runbook), `IMPLEMENTATION_PLAN.md`, `IMPLEMENTATION_PROGRESS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`, `FINAL_IMPLEMENTATION_REPORT.md`.
